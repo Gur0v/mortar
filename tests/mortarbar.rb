@@ -126,6 +126,44 @@ begin
   end
   abort 'workspace text not vertically centered' if text_rows.empty? || (text_rows.first + text_rows.last - (bar_height - 1)).abs > 10
   X11.XDestroyImage(image)
+  X11.XChangeProperty(connection, root, current, 6, 32, 0, [1].pack('L!'), 1)
+  Timeout.timeout(10) do
+    loop do
+      image = X11.XGetImage(connection, window, 1, 1, 1, 1, -1, 2)
+      abort 'cannot capture workspace redraw' if image.null?
+      pixel = X11.XGetPixel(image, 0, 0) & 0xffffff
+      X11.XDestroyImage(image)
+      break if pixel == 0x222222
+      sleep 0.02
+    end
+  end
+  X11.XChangeProperty(connection, root, current, utf8, 8, 0, 'bad', 3)
+  X11.XSync(connection, 0)
+  Timeout.timeout(10) do
+    loop do
+      image = X11.XGetImage(connection, window, 1, 1, 1, 1, -1, 2)
+      abort 'cannot capture malformed-property redraw' if image.null?
+      pixel = X11.XGetPixel(image, 0, 0) & 0xffffff
+      X11.XDestroyImage(image)
+      break if pixel == 0x285577
+      sleep 0.02
+    end
+  end
+  urgent = X11.XInternAtom(connection, '_MORTAR_URGENT_WORKSPACES', 0)
+  X11.XChangeProperty(connection, root, urgent, 6, 32, 0, [1].pack('L!'), 1)
+  X11.XSync(connection, 0)
+  Timeout.timeout(10) do
+    loop do
+      image = X11.XGetImage(connection, window, 0, 0, 100, bar_height, -1, 2)
+      abort 'cannot capture urgent workspace redraw' if image.null?
+      colors = (0...100).map { |x| X11.XGetPixel(image, x, 1) & 0xffffff }
+      X11.XDestroyImage(image)
+      break if colors.include?(0x285577) && colors.include?(0x900000)
+      sleep 0.02
+    end
+  end
+  X11.XChangeProperty(connection, root, urgent, 6, 32, 0, ''.b, 0)
+  X11.XSync(connection, 0)
   100.times do |i|
     selected = (i + 1) % 2
     X11.XChangeProperty(connection, root, current, 6, 32, 0, [selected].pack('L!'), 1)

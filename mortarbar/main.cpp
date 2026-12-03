@@ -52,8 +52,7 @@ xcb_atom_t atom(xcb_connection_t* c, const char* name) {
     return result;
 }
 
-std::vector<std::uint8_t> property(xcb_connection_t* c, xcb_window_t window, xcb_atom_t name, xcb_atom_t type, std::uint8_t format) {
-    auto cookie = xcb_get_property(c, 0, window, name, type, 0, 4096);
+std::vector<std::uint8_t> property_reply(xcb_connection_t* c, xcb_get_property_cookie_t cookie, xcb_atom_t type, std::uint8_t format) {
     auto* reply = xcb_get_property_reply(c, cookie, nullptr);
     if (!reply) return {};
     std::vector<std::uint8_t> result;
@@ -64,6 +63,10 @@ std::vector<std::uint8_t> property(xcb_connection_t* c, xcb_window_t window, xcb
     }
     free(reply);
     return result;
+}
+
+std::vector<std::uint8_t> property(xcb_connection_t* c, xcb_window_t window, xcb_atom_t name, xcb_atom_t type, std::uint8_t format) {
+    return property_reply(c, xcb_get_property(c, 0, window, name, type, 0, 4096), type, format);
 }
 }
 
@@ -460,9 +463,13 @@ int main(int argc, char **argv) {
         cairo_set_source_rgb(cr, ((colors[0] >> 16) & 255) / 255.0, ((colors[0] >> 8) & 255) / 255.0,
                              (colors[0] & 255) / 255.0);
         cairo_paint(cr);
-        auto raw = property(c, screen->root, names, utf8, 8);
-        auto active = property(c, screen->root, current, XCB_ATOM_CARDINAL, 32);
-        auto urgent_bytes = property(c, screen->root, urgent_workspaces, XCB_ATOM_CARDINAL, 32);
+        auto names_cookie = xcb_get_property(c, 0, screen->root, names, utf8, 0, 4096);
+        auto current_cookie = xcb_get_property(c, 0, screen->root, current, XCB_ATOM_CARDINAL, 0, 4096);
+        auto urgent_cookie = xcb_get_property(c, 0, screen->root, urgent_workspaces, XCB_ATOM_CARDINAL, 0, 4096);
+        auto output_cookie = xcb_get_property(c, 0, screen->root, output_workspaces, XCB_ATOM_CARDINAL, 0, 4096);
+        auto raw = property_reply(c, names_cookie, utf8, 8);
+        auto active = property_reply(c, current_cookie, XCB_ATOM_CARDINAL, 32);
+        auto urgent_bytes = property_reply(c, urgent_cookie, XCB_ATOM_CARDINAL, 32);
         std::vector<std::uint32_t> urgent(urgent_bytes.size() / 4);
         if (!urgent.empty()) std::memcpy(urgent.data(), urgent_bytes.data(), urgent_bytes.size());
         auto& selected = bar.selected;
@@ -470,7 +477,7 @@ int main(int argc, char **argv) {
         workspace_bounds.clear();
         bar.workspace_ids.clear();
         if (active.size() == sizeof(selected)) std::memcpy(&selected, active.data(), sizeof(selected));
-        auto bytes = property(c, screen->root, output_workspaces, XCB_ATOM_CARDINAL, 32);
+        auto bytes = property_reply(c, output_cookie, XCB_ATOM_CARDINAL, 32);
         std::vector<std::uint32_t> metadata(bytes.size() / 4);
         if (!metadata.empty()) std::memcpy(metadata.data(), bytes.data(), bytes.size());
         std::vector<std::uint32_t> allowed;
