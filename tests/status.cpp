@@ -47,6 +47,12 @@ int main() {
     check(!large.feed(std::string(1024 * 1024 + 1, 'x'), save));
     StatusParser comma;
     check(!comma.feed("{\"version\":1}\n[[],]", save));
+    StatusParser trailing_comma;
+    check(trailing_comma.feed("{\"version\":1}\n[[],", save) && !trailing_comma.finish(save));
+    StatusParser open_stream;
+    check(open_stream.feed("{\"version\":1}\n[[]", save) && open_stream.finish(save));
+    StatusParser open_empty_stream;
+    check(open_empty_stream.feed("{\"version\":1}\n[", save) && open_empty_stream.finish(save));
     StatusParser empty;
     check(empty.feed("{\"version\":1}\n[]", save) && empty.finish(save));
     ClickEvent click;

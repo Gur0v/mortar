@@ -159,7 +159,7 @@ bool StatusParser::finish(const Callback& callback) {
         state_ = State::text;
         callback({std::move(b)});
     }
-    if (state_ == State::header || state_ == State::text || state_ == State::done || state_ == State::next || state_ == State::first || state_ == State::after_comma) return true;
+    if (state_ == State::header || state_ == State::text || state_ == State::done || state_ == State::next || state_ == State::first) return true;
     return fail("incomplete status stream");
 }
 
