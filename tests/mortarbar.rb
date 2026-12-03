@@ -412,6 +412,25 @@ begin
   Process.kill('TERM', pid)
   Process.wait(pid)
 
+  unless multi
+    ready_reader, ready_writer = IO.pipe
+    code = 'STDERR.write("ready"); STDERR.flush; sleep 2; STDOUT.close; STDERR.write("closed"); STDERR.flush; sleep 30'
+    pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, RbConfig.ruby, '-e', code, err: ready_writer)
+    ready_writer.close
+    abort 'status did not start' unless Timeout.timeout(10) { ready_reader.read(5) } == 'ready'
+    count_pipes = if File.directory?("/proc/#{pid}/fd")
+      -> { Dir.children("/proc/#{pid}/fd").count { |fd| (File.readlink("/proc/#{pid}/fd/#{fd}") rescue '').start_with?('pipe:') } }
+    elsif system('command -v procstat >/dev/null 2>&1')
+      -> { IO.popen(['procstat', '-f', pid.to_s], &:read).lines.count { |line| line.match?(/\bpipe\b/) } }
+    end
+    before = count_pipes.call if count_pipes
+    abort 'status did not close stdout' unless Timeout.timeout(10) { ready_reader.read(6) } == 'closed'
+    Timeout.timeout(10) { sleep 0.02 while before && before > 0 && count_pipes.call != before - 1 }
+    ready_reader.close
+    Process.kill('TERM', pid)
+    Process.wait(pid)
+  end
+
   # These process checks require Linux procfs, including zombie state and process group.
   if File.file?('/proc/self/stat')
     [false, true].each do |leader_exits|

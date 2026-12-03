@@ -809,6 +809,7 @@ int main(int argc, char **argv) {
                     watchdog = -1;
                 }
             }
+            if (!input_open && input_fd >= 0) { close(input_fd); input_fd = -1; }
         }
     }
     if (input_fd >= 0) close(input_fd);
