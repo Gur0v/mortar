@@ -27,6 +27,55 @@ int main(int argc, char **argv) {
     auto *c = connection.get();
     auto *screen = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
     if (!screen) return EXIT_FAILURE;
+    if (argc == 2 && std::strcmp(argv[1], "batched-hints") == 0) {
+        xcb_window_t windows[3];
+        auto hints = [&](xcb_window_t window, uint32_t width, uint32_t height) {
+            uint32_t values[18]{};
+            values[0] = 32;
+            values[7] = width; values[8] = height;
+            xcb_change_property(c, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NORMAL_HINTS,
+                                XCB_ATOM_WM_SIZE_HINTS, 32, 18, values);
+        };
+        auto wait_sizes = [&](uint32_t first_width, uint32_t first_height, bool all) {
+            for (int attempt = 0; attempt < 250; ++attempt) {
+                bool matched = true;
+                for (int i = 0; i < 3; ++i) {
+                    if (!all && i == 1) continue;
+                    std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry{
+                        xcb_get_geometry_reply(c, xcb_get_geometry(c, windows[i]), nullptr), &std::free};
+                    auto width = i == 0 ? first_width : 71u + 12u * i;
+                    auto height = i == 0 ? first_height : 111u + 12u * i;
+                    if (!geometry || geometry->width != width || geometry->height != height) matched = false;
+                }
+                if (matched) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return false;
+        };
+        for (int i = 0; i < 3; ++i) {
+            windows[i] = xcb_generate_id(c);
+            xcb_create_window(c, XCB_COPY_FROM_PARENT, windows[i], screen->root, 0, 0, 100, 100, 0,
+                              XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual, 0, nullptr);
+            hints(windows[i], 71 + 12 * i, 111 + 12 * i);
+            xcb_map_window(c, windows[i]);
+        }
+        xcb_flush(c);
+        if (!wait_sizes(71, 111, true)) {
+            std::fprintf(stderr, "batched-hints: initial sizes not applied\n");
+            return EXIT_FAILURE;
+        }
+        auto *error = xcb_request_check(c, xcb_grab_server_checked(c));
+        if (error) { std::free(error); return EXIT_FAILURE; }
+        hints(windows[0], 121, 151);
+        xcb_destroy_window(c, windows[1]);
+        xcb_ungrab_server(c);
+        xcb_flush(c);
+        if (!wait_sizes(121, 151, false)) {
+            std::fprintf(stderr, "batched-hints: surviving sizes not applied after destruction\n");
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
+    }
     if (argc == 2 && std::strcmp(argv[1], "cold-move") == 0) {
         auto atom = [&](const char *name) {
             auto cookie = xcb_intern_atom(c, false, std::strlen(name), name);

@@ -67,6 +67,7 @@ Dir.mktmpdir('mortar-test-') do |dir|
                        "(call-with-output-file #{restart_marker.dump} (lambda (port) (display \"ready\" port)))\n")
     wm = Process.spawn(env.merge('MORTARSOCK' => socket_path), ARGV.fetch(0), out: File::NULL, err: File::NULL, in: File::NULL)
     abort 'Automatic mortarbar did not reserve space' unless system(env, ARGV.fetch(1), 'bar-reservation')
+    abort 'Batched tiled size hints failed' unless system(env, ARGV.fetch(1), 'batched-hints')
     abort 'Cold workspace move was not published' unless system(env, ARGV.fetch(1), 'cold-move')
     abort 'Workspace names or bar clicks failed' unless system(env, ARGV.fetch(1), 'bar-workspaces')
     client_input, client_writer = IO.pipe

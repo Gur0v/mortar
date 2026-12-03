@@ -12,6 +12,8 @@ module X
   extern 'unsigned long XDefaultRootWindow(void *)'
   extern 'unsigned long XCreateSimpleWindow(void *, unsigned long, int, int, unsigned int, unsigned int, unsigned int, unsigned long, unsigned long)'
   extern 'int XMapWindow(void *, unsigned long)'
+  extern 'int XDestroyWindow(void *, unsigned long)'
+  extern 'int XDeleteProperty(void *, unsigned long, unsigned long)'
   extern 'int XSync(void *, int)'
   extern 'int XGetGeometry(void *, unsigned long, void *, void *, void *, void *, void *, void *, void *)'
   extern 'unsigned long XInternAtom(void *, char *, int)'
@@ -138,6 +140,20 @@ Dir.mktmpdir('mortar-multimonitor-') do |dir|
     after = windows.map { |w| geometry(display, w) }
     raise "resize left output or dock area: #{after.inspect}" unless after.all? { |g| g[0] >= 5 && g[0] + g[2] < 800 && g[1] >= 35 && g[3] < 565 }
     raise "second output changed: #{right_before.inspect} -> #{geometry(display, right).inspect}" unless geometry(display, right) == right_before
+    legacy = X.XInternAtom(display, '_NET_WM_STRUT', 0)
+    X.XChangeProperty(display, dock, legacy, 6, 32, 0, [0, 0, 45, 0].pack('L!*'), 4)
+    X.XChangeProperty(display, dock, strut, 6, 32, 0, [0, 0, 60, 0, 0, 0, 0, 0, 0, 799, 0, 0].pack('L!*'), 12)
+    X.XSync(display, 0)
+    wait_for { workarea.call[0, 8] == [0, 60, 800, 540, 800, 0, 800, 600] }
+    X.XDeleteProperty(display, dock, strut)
+    X.XSync(display, 0)
+    wait_for { workarea.call[0, 8] == [0, 45, 800, 555, 800, 45, 800, 555] }
+    X.XChangeProperty(display, dock, legacy, 6, 32, 0, [0, 0, 55, 0].pack('L!*'), 4)
+    X.XSync(display, 0)
+    wait_for { workarea.call[0, 8] == [0, 55, 800, 545, 800, 55, 800, 545] }
+    X.XDestroyWindow(display, dock)
+    X.XSync(display, 0)
+    wait_for { workarea.call[0, 8] == [0, 0, 800, 600, 800, 0, 800, 600] }
   ensure
     X.XCloseDisplay(display) if display && !display.null?
     [wm, xvfb].compact.each do |pid|

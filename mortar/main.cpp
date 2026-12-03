@@ -755,16 +755,28 @@ int main(int argc, char **argv) {
     auto usable = [&](mortar::Rect area) {
         int64_t left = area.x, top = area.y, right = int64_t(area.x) + area.width, bottom = int64_t(area.y) + area.height;
         const int64_t root_width = screens.data->width_in_pixels, root_height = screens.data->height_in_pixels;
-        for (auto window : docks) {
-            Property local{xcb_get_property_reply(c, xcb_get_property(c, false, window, local_bar,
-                XCB_ATOM_CARDINAL, 0, 4), nullptr), &std::free};
+        struct DockRequests {
+            xcb_get_property_cookie_t local, partial, strut;
+            xcb_get_geometry_cookie_t geometry;
+        };
+        std::vector<DockRequests> requests;
+        requests.reserve(docks.size());
+        for (auto window : docks)
+            requests.push_back({xcb_get_property(c, false, window, local_bar, XCB_ATOM_CARDINAL, 0, 4),
+                xcb_get_property(c, false, window, strut_partial, XCB_ATOM_CARDINAL, 0, 12),
+                xcb_get_property(c, false, window, strut, XCB_ATOM_CARDINAL, 0, 4),
+                xcb_get_geometry(c, window)});
+        for (size_t i = 0; i < docks.size(); ++i) {
+            const auto &request = requests[i];
+            Property local{xcb_get_property_reply(c, request.local, nullptr), &std::free};
+            std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry{
+                xcb_get_geometry_reply(c, request.geometry, nullptr), &std::free};
+            Property legacy{xcb_get_property_reply(c, request.strut, nullptr), &std::free};
             if (local && local->type == XCB_ATOM_CARDINAL && local->format == 32 && !local->bytes_after &&
                 xcb_get_property_value_length(local.get()) == 16) {
                 const auto *v = static_cast<const uint32_t *>(xcb_get_property_value(local.get()));
                 if (v[0] == static_cast<uint32_t>(area.x) && v[1] == static_cast<uint32_t>(area.y) &&
                     v[2] == static_cast<uint32_t>(area.width) && v[3] == static_cast<uint32_t>(area.height)) {
-                    std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry{
-                        xcb_get_geometry_reply(c, xcb_get_geometry(c, window), nullptr), &std::free};
                     if (geometry && geometry->x == area.x && geometry->width == area.width &&
                         geometry->height > 0 && geometry->height <= area.height && geometry->border_width == 0) {
                         if (geometry->y == area.y) top = std::max(top, int64_t(area.y) + geometry->height);
@@ -773,12 +785,10 @@ int main(int argc, char **argv) {
                     }
                 }
             }
-            Property reply{xcb_get_property_reply(c, xcb_get_property(c, false, window, strut_partial,
-                XCB_ATOM_CARDINAL, 0, 12), nullptr), &std::free};
+            Property reply{xcb_get_property_reply(c, request.partial, nullptr), &std::free};
             bool partial = reply && reply->type == XCB_ATOM_CARDINAL && reply->format == 32 &&
                 !reply->bytes_after && xcb_get_property_value_length(reply.get()) == 48;
-            if (!partial) reply.reset(xcb_get_property_reply(c, xcb_get_property(c, false, window, strut,
-                XCB_ATOM_CARDINAL, 0, 4), nullptr));
+            if (!partial) reply = std::move(legacy);
             if (!reply || reply->type != XCB_ATOM_CARDINAL || reply->format != 32 || reply->bytes_after ||
                 xcb_get_property_value_length(reply.get()) != (partial ? 48 : 16)) continue;
             const auto *v = static_cast<const uint32_t *>(xcb_get_property_value(reply.get()));
@@ -801,6 +811,18 @@ int main(int argc, char **argv) {
     auto tile_placements = [&](uint32_t workspace, mortar::Rect gap_bounds, bool cached,
                                const std::vector<mortar::Placement> *previous = nullptr) {
         auto placements = workspaces[workspace].layout.geometry(gap_bounds);
+        std::vector<xcb_get_property_cookie_t> hint_requests(placements.size());
+        for (std::size_t i = 0; i < placements.size(); ++i) {
+            const auto &placement = placements[i];
+            if ((previous && i < previous->size() && (*previous)[i] == placement) ||
+                is_fullscreen(placement.window) != fullscreen.end()) continue;
+            const auto found = std::find_if(drag_hints.begin(), drag_hints.end(), [&](const auto &entry) {
+                return entry.first == placement.window;
+            });
+            if (!cached || found == drag_hints.end())
+                hint_requests[i] = xcb_get_property(c, false, placement.window,
+                    XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_SIZE_HINTS, 0, 18);
+        }
         for (std::size_t i = 0; i < placements.size(); ++i) {
             auto placement = placements[i];
             if (previous && i < previous->size() && (*previous)[i] == placement) continue;
@@ -810,8 +832,7 @@ int main(int argc, char **argv) {
                 return entry.first == placement.window;
             });
             if (!cached || found == drag_hints.end()) {
-                Property hints{xcb_get_property_reply(c, xcb_get_property(c, false, placement.window,
-                    XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_SIZE_HINTS, 0, 18), nullptr), &std::free};
+                Property hints{xcb_get_property_reply(c, hint_requests[i], nullptr), &std::free};
                 std::vector<uint32_t> values;
                 if (hints && hints->type == XCB_ATOM_WM_SIZE_HINTS && hints->format == 32) {
                     const auto *data = static_cast<const uint32_t *>(xcb_get_property_value(hints.get()));
