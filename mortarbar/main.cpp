@@ -604,7 +604,7 @@ int main(int argc, char **argv) {
             right -= gap;
             int left = right - width;
             if (right <= workspace_right) break;
-            status_bounds[i - 1] = {std::max(left, workspace_right), right};
+            status_bounds[i - 1] = {left, right};
             cairo_save(cr);
             cairo_rectangle(cr, workspace_right, 0, bar.width - workspace_right, height);
             cairo_clip(cr);
@@ -640,6 +640,8 @@ int main(int argc, char **argv) {
             int extra = std::max(0, width - left_border - right_border - text_width);
             int offset = block.align == "right" ? extra : block.align == "center" ? extra / 2 : 0;
             auto [text_x, text_y] = text_origin();
+            cairo_rectangle(cr, left, 0, width, height);
+            cairo_clip(cr);
             cairo_move_to(cr, left + left_border + offset - text_x, text_y);
             pango_cairo_show_layout(cr, layout);
             cairo_restore(cr);
@@ -713,7 +715,8 @@ int main(int argc, char **argv) {
                 if (parser.click_events()) {
                     for (std::size_t i = 0; i < status_bounds.size(); ++i) {
                         auto [left, right] = status_bounds[i];
-                        if (button->event_x < left || button->event_x >= right) continue;
+                        if (button->event_x < left || button->event_x >= right ||
+                            (!workspace_bounds.empty() && button->event_x < workspace_bounds.back().second)) continue;
                         mortarbar::ClickEvent click;
                         click.name = blocks[i].name;
                         click.instance = blocks[i].instance;

@@ -1,6 +1,7 @@
 require 'rbconfig'
 require 'timeout'
 require 'fiddle/import'
+require 'json'
 
 module X11
   extend Fiddle::Importer
@@ -21,6 +22,8 @@ module X11
   extern 'int XSync(void*, int)'
   extern 'unsigned char XKeysymToKeycode(void*, unsigned long)'
   extern 'int XTestFakeKeyEvent(void*, unsigned int, int, unsigned long)'
+  extern 'int XTestFakeButtonEvent(void*, unsigned int, int, unsigned long)'
+  extern 'int XTestFakeMotionEvent(void*, int, int, int, unsigned long)'
   extern 'int XGetWindowProperty(void*, unsigned long, unsigned long, long, long, int, unsigned long, void*, void*, void*, void*, void*)'
 end
 
@@ -330,6 +333,56 @@ begin
   end
 
   unless multi
+    click_reader, click_writer = IO.pipe
+    status = 'require "json"; STDOUT.puts({version: 1, click_events: true}.to_json); STDOUT.puts([[{full_text: "W" * 200, name: "clipped", background: "#ff0000"}, {full_text: "right", name: "right", instance: "one", min_width: 100, background: "#00ff00"}]].first.to_json.prepend("[")); STDOUT.flush; STDIN.each_line { |line| STDERR.write(line); STDERR.flush }'
+    pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'bottom', 'monospace 10',
+                        '0', '16777215', '2643319', '0', '--', RbConfig.ruby, '-e', status, err: click_writer)
+    click_writer.close
+    connection = X11.XOpenDisplay(":#{Integer(display)}")
+    root = X11.XDefaultRootWindow(connection)
+    label = ('W' * 20 + "\0").b
+    X11.XChangeProperty(connection, root, names, utf8, 8, 0, label, label.bytesize)
+    X11.XChangeProperty(connection, root, current, 6, 32, 0, [0].pack('L!'), 1)
+    X11.XSync(connection, 0)
+    Timeout.timeout(10) do
+      loop do
+        X11.XQueryTree(connection, root, root_return, parent, children, count)
+        if count[0, Fiddle::SIZEOF_INT].unpack1('I') == 1
+          list = Fiddle::Pointer.new(children[0, Fiddle::SIZEOF_VOIDP].unpack1('J'))
+          window = list[0, Fiddle::SIZEOF_LONG].unpack1('L!')
+          X11.XFree(list)
+          image = X11.XGetImage(connection, window, 0, 0, 800, bar_height, -1, 2)
+          ready = !image.null? && (X11.XGetPixel(image, 700, 2) & 0xffffff) == 0x00ff00 &&
+            (X11.XGetPixel(image, 1, 2) & 0xffffff) == 0x285577 &&
+            (X11.XGetPixel(image, 8, 2) & 0xffffff) == 0xff0000
+          X11.XDestroyImage(image) unless image.null?
+          break if ready
+        end
+        sleep 0.02
+      end
+    end
+    image = X11.XGetImage(connection, window, 0, 0, 800, bar_height, -1, 2)
+    workspace_end = (0...690).find { |x| (X11.XGetPixel(image, x, 2) & 0xffffff) == 0xff0000 }
+    abort 'clipped status block missing' unless workspace_end
+    abort 'status text spilled into adjacent block' if (750...790).any? { |x| (3...bar_height - 3).any? { |y| (X11.XGetPixel(image, x, y) & 0xffffff) != 0x00ff00 } }
+    X11.XDestroyImage(image)
+    [[workspace_end - 1, 3], [700, 1], [workspace_end, 3]].each do |x, button|
+      X11.XTestFakeMotionEvent(connection, 0, x, 600 - bar_height + 4, 0)
+      X11.XTestFakeButtonEvent(connection, button, 1, 0)
+      X11.XTestFakeButtonEvent(connection, button, 0, 0)
+      X11.XSync(connection, 0)
+    end
+    abort 'click stream missing opening bracket' unless Timeout.timeout(10) { click_reader.gets } == "[\n"
+    first = JSON.parse(Timeout.timeout(10) { click_reader.gets })
+    abort 'click stream missing separator' unless Timeout.timeout(10) { click_reader.gets } == ",\n"
+    second = JSON.parse(Timeout.timeout(10) { click_reader.gets })
+    abort "ordinary click incorrect: #{first}" unless first['name'] == 'right' && first['instance'] == 'one' && first['button'] == 1 && first['x'] == 700 && first['relative_x'] == 6 && first['width'] == 100 && first['height'] == bar_height
+    abort "clipped click incorrect: #{second}" unless second['name'] == 'clipped' && second['button'] == 3 && second['x'] == workspace_end && second['relative_x'] == workspace_end + 116 && second['width'] == 801 && second['height'] == bar_height
+    X11.XCloseDisplay(connection)
+    click_reader.close
+    Process.kill('TERM', pid)
+    Process.wait(pid)
+
     [40, 41].each do |height|
       label_rows = []
       ['Hg', 'xy'].each do |label|
