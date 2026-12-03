@@ -22,13 +22,15 @@ int main(int argc, char **) {
         auto atom = xcb_intern_atom_reply(observer, xcb_intern_atom(observer, 0, static_cast<uint16_t>(name.size()), name.data()), nullptr);
         assert(atom);
         xcb_window_t previous = XCB_WINDOW_NONE;
-        for (int i = 0; i < 200 && !previous; ++i) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!previous && std::chrono::steady_clock::now() < deadline) {
             auto owner = xcb_get_selection_owner_reply(observer, xcb_get_selection_owner(observer, atom->atom), nullptr);
             assert(owner);
             previous = owner->owner;
             std::free(owner);
             if (!previous) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+        if (!previous) std::fprintf(stderr, "window manager selection not ready within 10 seconds\n");
         assert(previous);
         auto window = xcb_generate_id(observer);
         xcb_create_window(observer, XCB_COPY_FROM_PARENT, window, root, 0, 0, 1, 1, 0,

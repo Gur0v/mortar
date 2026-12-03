@@ -1,15 +1,19 @@
 #include "../mortar/restart.hpp"
 
-#include <cassert>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 
 using namespace mortar;
 
+void check(bool value) {
+    if (!value) std::abort();
+}
+
 template <typename F> void rejects(F f) {
     try {
         f();
-        assert(false);
+        check(false);
     } catch (const std::invalid_argument &) {
     }
 }
@@ -19,8 +23,8 @@ int main() {
     layout.focus(8);
     auto snapshot = layout.snapshot();
     auto bytes = encode_layout_snapshot(snapshot);
-    assert(decode_layout_snapshot(bytes) == snapshot);
-    assert(Layout::restore(decode_layout_snapshot(bytes)).snapshot() == snapshot);
+    check(decode_layout_snapshot(bytes) == snapshot);
+    check(Layout::restore(decode_layout_snapshot(bytes)).snapshot() == snapshot);
     for (std::size_t i = 0; i < bytes.size(); ++i)
         rejects([&] { decode_layout_snapshot(std::span(bytes).first(i)); });
     auto changed = bytes;
@@ -65,32 +69,32 @@ int main() {
     state.floating_geometry = {{7, {-10, 20, 300, 200}, 2}, {9, {10, 20, 50, 60}, 1}};
     state.fullscreen_geometry = {{42, {0, 0, 400, 300}, 2}};
     auto encoded = encode_restart_snapshot(state);
-    assert(decode_restart_snapshot(encoded) == state);
-    assert(Workspaces::restore(state.workspaces).snapshot() == state.workspaces);
-    assert(workspaces.ensure(12));
+    check(decode_restart_snapshot(encoded) == state);
+    check(Workspaces::restore(state.workspaces).snapshot() == state.workspaces);
+    check(workspaces.ensure(12));
     auto extended = state;
     extended.workspaces = workspaces.snapshot();
     extended.owners.resize(13);
-    assert(decode_restart_snapshot(encode_restart_snapshot(extended)) == extended);
-    assert(Workspaces::restore(extended.workspaces).snapshot() == extended.workspaces);
+    check(decode_restart_snapshot(encode_restart_snapshot(extended)) == extended);
+    check(Workspaces::restore(extended.workspaces).snapshot() == extended.workspaces);
     for (std::size_t i = 0; i < extended.workspaces.workspaces.size(); ++i)
         extended.workspace_names.push_back(std::to_string(i + 1));
     extended.workspace_names[12] = "web-é";
-    assert(decode_restart_snapshot(encode_restart_snapshot(extended)) == extended);
+    check(decode_restart_snapshot(encode_restart_snapshot(extended)) == extended);
     auto duplicate_names = extended;
     duplicate_names.workspace_names[12] = duplicate_names.workspace_names[0];
     rejects([&] { encode_restart_snapshot(duplicate_names); });
     auto legacy = encoded;
     legacy.resize(legacy.size() - 4 * (state.workspaces.workspaces.size() + 1));
     legacy[4] = 5;
-    assert(decode_restart_snapshot(legacy) == state);
+    check(decode_restart_snapshot(legacy) == state);
     legacy.resize(legacy.size() - 4);
     legacy[4] = 4;
-    assert(decode_restart_snapshot(legacy) == state);
+    check(decode_restart_snapshot(legacy) == state);
     legacy[4] = 3;
     legacy.erase(legacy.begin() + 8, legacy.begin() + 12);
-    assert(decode_restart_snapshot(legacy) == state);
-    assert(Scratchpad::restore(state.scratchpad).snapshot() == state.scratchpad);
+    check(decode_restart_snapshot(legacy) == state);
+    check(Scratchpad::restore(state.scratchpad).snapshot() == state.scratchpad);
     for (std::size_t i = 0; i < encoded.size(); ++i)
         rejects([&] { decode_restart_snapshot(std::span(encoded).first(i)); });
     auto corrupt = encoded;
@@ -106,8 +110,8 @@ int main() {
     with_history.workspaces.workspaces[0].focus_history = {42, 7};
     with_history.iconic = {10, 11};
     auto history_bytes = encode_restart_snapshot(with_history);
-    assert(decode_restart_snapshot(history_bytes) == with_history);
-    assert(Workspaces::restore(with_history.workspaces).snapshot() == with_history.workspaces);
+    check(decode_restart_snapshot(history_bytes) == with_history);
+    check(Workspaces::restore(with_history.workspaces).snapshot() == with_history.workspaces);
     for (std::size_t i = 0; i < history_bytes.size(); ++i)
         rejects([&] { decode_restart_snapshot(std::span(history_bytes).first(i)); });
     auto invalid_state = with_history;

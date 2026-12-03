@@ -93,6 +93,7 @@ end
   test('wm-selection-loss', find_program('ruby'), args: ['-e', '''
 require 'timeout'
 require 'tmpdir'
+require 'socket'
 reader, writer = IO.pipe
 server = Process.spawn('Xvfb', '-displayfd', '3', '-screen', '0', '800x600x24', 3 => writer, out: File::NULL, err: File::NULL)
 writer.close
@@ -101,11 +102,25 @@ begin
   display = Timeout.timeout(10) { reader.gets }
   abort 'Xvfb failed to start' unless display
   Dir.mktmpdir do |dir|
-    env = { 'DISPLAY' => ":#{Integer(display)}", 'HOME' => dir, 'XDG_CONFIG_HOME' => dir, 'XDG_RUNTIME_DIR' => dir }
-    wm = Process.spawn(env, ARGV.fetch(0), out: File::NULL, err: File::NULL)
-    abort 'selection takeover failed' unless system(env, ARGV.fetch(1), 'takeover')
-    Timeout.timeout(10) { Process.wait(wm) }
+    Dir.mkdir(File.join(dir, 'mortar'))
+    File.write(File.join(dir, 'mortar', 'config.scm'), '#t')
+    socket_path = File.join(dir, 'ipc.sock')
+    env = { 'DISPLAY' => ":#{Integer(display)}", 'HOME' => dir, 'XDG_CONFIG_HOME' => dir, 'XDG_RUNTIME_DIR' => dir, 'MORTARSOCK' => socket_path }
+    wm = Process.spawn(env, ARGV.fetch(0), out: File::NULL)
+    Timeout.timeout(10) do
+      sleep 0.02 until File.socket?(socket_path) || Process.waitpid(wm, Process::WNOHANG)
+      abort 'window manager exited before IPC readiness' unless File.socket?(socket_path)
+      UNIXSocket.open(socket_path) do |socket|
+        request = 'eval (+ 1 2)'
+        socket.write([request.bytesize].pack('N') + request)
+        header = socket.read(4)
+        abort 'window manager IPC readiness failed' unless header && socket.read(header.unpack1('N')) == 'ok 3'
+      end
+    end
+    abort 'selection takeover failed (WM selection not ready or takeover rejected)' unless system(env, ARGV.fetch(1), 'takeover')
+    _, status = Timeout.timeout(10) { Process.wait2(wm) }
     wm = nil
+    abort "window manager exited unsuccessfully: #{status}" unless status.success?
   end
 ensure
   Process.kill('TERM', wm) rescue nil if wm

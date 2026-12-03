@@ -188,6 +188,11 @@ Dir.mktmpdir('mortar-restart-') do |dir|
     raise 'Scratchpad fullscreen exit failed' unless request.call("(fullscreen-toggle #{windows[3]})").start_with?('ok ')
     wait.call('Scratchpad geometry not restored') { geometry.call(windows[3]) == scratch_geometry }
     wait.call('Scratchpad focus not restored') { focus.call == windows[3] }
+    X11.XWarpPointer(connection, 0, windows[0], 0, 0, 0, 0, 5, 5)
+    X11.XSync(connection, 0)
+    wait.call('Pointer target did not receive focus') { focus.call == windows[0] }
+    raise 'Scratchpad refocus failed' unless request.call('(scratchpad-show)').start_with?('ok ')
+    wait.call('Scratchpad did not regain focus before hiding') { focus.call == windows[3] }
     raise 'Scratchpad hide failed' unless request.call('(scratchpad-show)').start_with?('ok ')
     wait.call('Scratchpad did not hide') { focus.call != windows[3] }
     X11.XWarpPointer(connection, 0, windows[0], 0, 0, 0, 0, 5, 5)
