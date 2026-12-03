@@ -1454,7 +1454,7 @@ int main(int argc, char **argv) {
                 static_cast<uint32_t>(output.bounds.width), static_cast<uint32_t>(output.bounds.height), output.workspace,
                 output.workspace == current ? 1u : 0u});
             for (size_t i = 0; i < workspaces.size(); ++i)
-                if (outputs.owners()[i] && *outputs.owners()[i] == output.name &&
+                if ((outputs.owners()[i] ? *outputs.owners()[i] == output.name : output.workspace == current) &&
                     (!workspaces[i].windows.empty() || i == output.workspace))
                     metadata.push_back(static_cast<uint32_t>(i));
             metadata.push_back(UINT32_MAX);

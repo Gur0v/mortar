@@ -27,6 +27,46 @@ int main(int argc, char **argv) {
     auto *c = connection.get();
     auto *screen = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
     if (!screen) return EXIT_FAILURE;
+    if (argc == 2 && std::strcmp(argv[1], "cold-move") == 0) {
+        auto atom = [&](const char *name) {
+            auto cookie = xcb_intern_atom(c, false, std::strlen(name), name);
+            std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply{xcb_intern_atom_reply(c, cookie, nullptr), &std::free};
+            return reply ? reply->atom : XCB_ATOM_NONE;
+        };
+        auto desktop = atom("_NET_WM_DESKTOP"), metadata = atom("_MORTAR_OUTPUT_WORKSPACES");
+        auto window = xcb_generate_id(c);
+        xcb_create_window(c, XCB_COPY_FROM_PARENT, window, screen->root, 0, 0, 100, 100, 0,
+                          XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual, 0, nullptr);
+        xcb_map_window(c, window);
+        xcb_flush(c);
+        for (int i = 0; i < 100; ++i) {
+            std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> p{
+                xcb_get_property_reply(c, xcb_get_property(c, false, window, desktop, XCB_ATOM_CARDINAL, 0, 1), nullptr), &std::free};
+            if (p && xcb_get_property_value_length(p.get()) == 4) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        xcb_client_message_event_t message{};
+        message.response_type = XCB_CLIENT_MESSAGE;
+        message.format = 32;
+        message.window = window;
+        message.type = desktop;
+        message.data.data32[0] = 9;
+        xcb_send_event(c, false, screen->root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       reinterpret_cast<const char *>(&message));
+        xcb_flush(c);
+        for (int i = 0; i < 100; ++i) {
+            std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> p{
+                xcb_get_property_reply(c, xcb_get_property(c, false, screen->root, metadata, XCB_ATOM_CARDINAL, 0, 100), nullptr), &std::free};
+            if (p && xcb_get_property_value_length(p.get()) >= 40) {
+                auto *v = static_cast<const uint32_t *>(xcb_get_property_value(p.get()));
+                auto count = xcb_get_property_value_length(p.get()) / 4;
+                for (int j = 8; j < count && v[j] != UINT32_MAX; ++j) if (v[j] == 9) return EXIT_SUCCESS;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        std::fprintf(stderr, "cold-move: workspace 10 missing from output metadata\n");
+        return EXIT_FAILURE;
+    }
     if (argc == 2 && std::strcmp(argv[1], "ipc-window") == 0) {
         auto window = xcb_generate_id(c);
         xcb_create_window(c, XCB_COPY_FROM_PARENT, window, screen->root, 0, 0, 100, 100, 0,
