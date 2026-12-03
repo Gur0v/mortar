@@ -85,7 +85,7 @@ For example:
 (window-rule "Firefox" 1 #f)
 ```
 
-`(border width focused unfocused)` sets border width in pixels (0–65535) and focused and unfocused 24-bit RGB colors. For example, `(border 2 #x285577 #x333333)` adds a two-pixel border.
+`(border width focused unfocused [urgent])` sets border width in pixels (0–65535) and focused, unfocused, and optionally urgent 24-bit RGB colors. Without an urgent color, urgent windows use their normal border color. For example, `(border 2 #x285577 #x333333 #xff0000)` adds a two-pixel border.
 
 `gaps` sets inner and outer gaps in pixels, each from 0 to 65535; both default to zero. Outer gaps inset the usable workspace. Inner gaps inset tiles by the full amount at workspace edges and half at shared edges, rounded down. Floating and fullscreen windows are unaffected. Oversized gaps can leave tiles at the minimum X11 window size. `floating-modifier` sets the X modifier bitmask for mouse move and resize: 64 is Mod4, and 0 disables both. It does not change keyboard shortcuts.
 
@@ -135,7 +135,7 @@ mortarbar appears at the bottom by default and shows workspace buttons. Click a 
 (bar-status "status-program" "argument")
 ```
 
-`bar-workspace-colors` optionally sets background and text pairs for focused, visible on another output, inactive, and urgent workspaces, in that order. It also sets each button's border to its background color. For example, `(bar-workspace-colors #x000000 #xffffff #x000000 #xffffff #x000000 #x888888 #x000000 #xff0000)` uses black backgrounds and white, gray, or red text. Without it, the existing workspace colors and borders remain unchanged.
+`bar-workspace-colors` optionally sets background and text pairs for focused, visible on another output, inactive, and urgent workspaces, in that order. Non-urgent buttons use their background color for the border; an optional ninth color sets the urgent border. It defaults to i3bar's `#2f343a`. For example, `(bar-workspace-colors #x000000 #xffffff #x000000 #xffffff #x000000 #x888888 #x900000 #xffffff)` uses black backgrounds for non-urgent workspaces and i3bar's urgent background and text colors. Without it, the existing workspace colors and borders remain unchanged.
 
 In hide mode, hold Mod4 to reveal the bar without reserving space. An urgent workspace also reveals it. Colors are 24-bit RGB integers: background, foreground, focused workspace, and unfocused workspace. Hiding workspace buttons also disables workspace scrolling; wrap-scroll controls wrapping between displayed workspaces. Status block scrolling is unaffected. Height is 1–65535 pixels; status padding is 0–32767 and edge padding is 0–65535. Without a height override, font determines the height. Status padding defaults to 1 and is clamped to half the bar height; edge padding defaults to 6. No status producer runs by default. `bar-status` starts its program directly and reads stdout as an i3bar status stream; click events go to stdin when enabled by the producer. Events include scroll buttons 4–7, geometry, modifiers, and X11 scale 1, including for unnamed blocks. Bar setting changes restart mortarbar on successful reload. If the restart fails, the committed configuration remains active.
 

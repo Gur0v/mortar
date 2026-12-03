@@ -115,7 +115,9 @@ int main() {
     check(!config.staged_bar().workspace_buttons && config.staged_bar().wrap_scroll && config.bar().workspace_buttons);
     config.discard();
     write("(bar-workspace-colors 0 1 2 3 4 5 6 16777215)");
-    check(config.stage(path) && config.staged_bar().workspace_colors == std::array<std::uint32_t, 8>{0, 1, 2, 3, 4, 5, 6, 16777215} && !config.bar().workspace_colors);
+    check(config.stage(path) && config.staged_bar().workspace_colors == std::array<std::uint32_t, 9>{0, 1, 2, 3, 4, 5, 6, 16777215, 0x2f343a} && !config.bar().workspace_colors);
+    write("(bar-workspace-colors 0 1 2 3 4 5 6 7 0)");
+    check(config.stage(path) && config.staged_bar().workspace_colors == std::array<std::uint32_t, 9>{0, 1, 2, 3, 4, 5, 6, 7, 0});
     config.discard();
     write("(bar-height 40) (bar-status-padding 4) (bar-status-edge-padding 12) (bar-workspace-buttons #f) (bar-wrap-scroll #t) (bar-mode 'hide) (bar-position 'top) (bar-font \"sans 12\") (bar-colors 1 2 3 4) (bar-output \"left\") (bar-output \"right\")");
     check(config.bar().bottom && config.staged_bar().bottom && config.bar().outputs.empty());
@@ -124,7 +126,7 @@ int main() {
     check(!config.bar().workspace_buttons && config.bar().wrap_scroll);
     for (const char *invalid : {"(bar-height 0)", "(bar-height 65536)", "(bar-status-padding -1)", "(bar-status-padding 32768)", "(bar-status-edge-padding 65536)", "(bar-workspace-buttons 1)", "(bar-wrap-scroll 'yes)", "(bar-mode 'show)", "(bar-output \"\")", "(bar-output 1)", "(bar-output (string #\\nul))", "(bar-position 'left)", "(bar-font \"\")", "(bar-font 1)",
                                 "(bar-font (string #\\nul))", "(bar-colors 0 0 0 #x1000000)",
-                                "(bar-colors 0 -1 0 0)", "(bar-workspace-colors 0 0 0 0 0 0 0 #x1000000)",
+                                "(bar-colors 0 -1 0 0)", "(bar-workspace-colors 0 0 0 0 0 0 0 0 -1)", "(bar-workspace-colors 0 0 0 0 0 0 0 0 #x1000000)", "(bar-workspace-colors 0 0 0 0 0 0 0 #x1000000)",
                                 "(bar-workspace-colors 0 0 0 0 0 0 -1 0)", "(bar-position 'top) (error \"bad\")"}) {
         write(invalid);
         check(!config.load(path) && !config.bar().bottom && config.bar().font == "sans 12");
@@ -348,6 +350,12 @@ int main() {
         write(invalid);
         check(!config.load(path) && config.border().width == 65535);
     }
+    write("(border 2 #x285577 #x222222 #xff0000)");
+    check(config.load(path) && config.border().urgent == 0xff0000);
+    write("(border 2 0 0 #x1000000)");
+    check(!config.load(path) && config.border().urgent == 0xff0000);
+    write("(border 2 0 0)");
+    check(config.load(path) && !config.border().urgent);
     check(!config.evaluate("(border 1 0 0)").success);
     write("(bind-key 1 0 (lambda () (toggle-split) (focus-mode-toggle) (floating-toggle) (scratchpad-move) (scratchpad-show) (fullscreen-toggle)))");
     check(config.load(path) && config.run_binding(0) == Result::success);

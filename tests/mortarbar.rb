@@ -124,7 +124,7 @@ begin
   text_rows = (0...bar_height).select do |y|
     (1...20).any? { |x| (X11.XGetPixel(image, x, y) & 0xffffff) != 0x285577 && (X11.XGetPixel(image, x, y) & 0xffffff) != 0x4c7899 }
   end
-  abort 'workspace text not vertically centered' if text_rows.empty? || (text_rows.first + text_rows.last - (bar_height - 1)).abs > 1
+  abort 'workspace text not vertically centered' if text_rows.empty? || (text_rows.first + text_rows.last - (bar_height - 1)).abs > 10
   X11.XDestroyImage(image)
   100.times do |i|
     selected = (i + 1) % 2
@@ -239,7 +239,7 @@ begin
 
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'bottom', 'monospace 30',
                         '2236962', '16777215', '2643319', '3355443', '--workspace-colors',
-                        '0', '16777215', '0', '16777215', '0', '8947848', '0', '16711680', '--height', '40', '--status-padding', '4',
+                        '0', '16777215', '0', '16777215', '0', '8947848', '0', '16711680', '0', '--height', '40', '--status-padding', '4',
                         '--status-edge-padding', '20', '--', RbConfig.ruby, '-e', code, 'a b', err: File::NULL)
     sleep 0.3
     connection = X11.XOpenDisplay(":#{Integer(display)}")
@@ -282,6 +282,7 @@ begin
     image = X11.XGetImage(connection, configured, 0, 0, 50, 40, -1, 2)
     pixels = (0...50).flat_map { |x| (0...40).map { |y| X11.XGetPixel(image, x, y) & 0xffffff } }
     abort 'custom urgent text missing' unless pixels.include?(0xff0000)
+    abort 'custom urgent border incorrect' unless (X11.XGetPixel(image, 0, 0) & 0xffffff) == 0 && !pixels.include?(0x2f343a)
     X11.XDestroyImage(image)
     X11.XChangeProperty(connection, root, urgent, 6, 32, 0, '', 0)
     X11.XSync(connection, 0)
@@ -292,11 +293,12 @@ begin
 
   unless multi
     [40, 41].each do |height|
+      label_rows = []
       ['Hg', 'xy'].each do |label|
         status = "STDOUT.write(%q({\"version\":1}\n[[{\"full_text\":\"#{label}\"}]]\n)); STDOUT.flush; STDIN.read"
         pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'bottom', 'monospace 10',
                             '0', '16777215', '0', '0', '--workspace-colors',
-                            '0', '16777215', '0', '16777215', '0', '16777215', '0', '16777215',
+                            '0', '16777215', '0', '16777215', '0', '16777215', '0', '16777215', '3093562',
                             '--height', height.to_s, '--', RbConfig.ruby, '-e', status)
         sleep 0.3
         connection = X11.XOpenDisplay(":#{Integer(display)}")
@@ -316,11 +318,14 @@ begin
         end
         abort "workspace/status baseline mismatch at height #{height}: #{rows.inspect}" unless !rows[0].empty? && rows[0] == rows[1]
         abort "text outside center at height #{height}: #{rows[0].inspect}" unless (rows[0].first + rows[0].last - (height - 1)).abs <= 10
+        label_rows << rows[0]
         X11.XDestroyImage(image)
         X11.XCloseDisplay(connection)
         Process.kill('TERM', pid)
         Process.wait(pid)
       end
+      abort "different glyph ink unexpectedly shares bounds at height #{height}" if label_rows[0] == label_rows[1]
+      abort "logical baseline changed with glyph ink at height #{height}: #{label_rows.inspect}" unless label_rows[0].first < label_rows[1].first && label_rows[0].last >= label_rows[1].last
     end
   end
 

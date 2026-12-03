@@ -52,6 +52,7 @@ public:
         std::uint16_t width = 0;
         std::uint32_t focused = 0x4c7899;
         std::uint32_t unfocused = 0x333333;
+        std::optional<std::uint32_t> urgent;
     };
 
     struct Bar {
@@ -68,7 +69,7 @@ public:
         std::uint32_t foreground = 0xffffff;
         std::uint32_t focused = 0x285577;
         std::uint32_t unfocused = 0x333333;
-        std::optional<std::array<std::uint32_t, 8>> workspace_colors;
+        std::optional<std::array<std::uint32_t, 9>> workspace_colors;
         bool operator==(const Bar &) const = default;
     };
 

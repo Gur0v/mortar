@@ -492,13 +492,15 @@ struct ConfigRuntime {
         return SCM_UNSPECIFIED;
     }
 
-    static SCM set_border(SCM width, SCM focused, SCM unfocused) {
+    static SCM set_border(SCM width, SCM focused, SCM unfocused, SCM urgent) {
         if (!active || !active->path) scm_misc_error("border", "only allowed while loading", SCM_EOL);
         if (!scm_is_unsigned_integer(width, 0, UINT16_MAX)) scm_out_of_range("border", width);
         if (!scm_is_unsigned_integer(focused, 0, 0xffffff)) scm_out_of_range("border", focused);
         if (!scm_is_unsigned_integer(unfocused, 0, 0xffffff)) scm_out_of_range("border", unfocused);
+        if (!SCM_UNBNDP(urgent) && !scm_is_unsigned_integer(urgent, 0, 0xffffff)) scm_out_of_range("border", urgent);
         active->border = {static_cast<std::uint16_t>(scm_to_uint(width)),
-                          scm_to_uint32(focused), scm_to_uint32(unfocused)};
+                          scm_to_uint32(focused), scm_to_uint32(unfocused),
+                          SCM_UNBNDP(urgent) ? std::nullopt : std::optional{scm_to_uint32(urgent)}};
         return SCM_UNSPECIFIED;
     }
 
@@ -593,15 +595,17 @@ struct ConfigRuntime {
     }
 
     static SCM bar_workspace_colors(SCM focused_background, SCM focused_text, SCM visible_background, SCM visible_text,
-                                    SCM inactive_background, SCM inactive_text, SCM urgent_background, SCM urgent_text) {
+                                    SCM inactive_background, SCM inactive_text, SCM urgent_background, SCM urgent_text, SCM urgent_border) {
         if (!active || !active->path) scm_misc_error("bar-workspace-colors", "only allowed while loading", SCM_EOL);
         std::array<SCM, 8> values{focused_background, focused_text, visible_background, visible_text,
                                   inactive_background, inactive_text, urgent_background, urgent_text};
-        std::array<std::uint32_t, 8> colors;
+        std::array<std::uint32_t, 9> colors;
         for (std::size_t i = 0; i < values.size(); ++i) {
             if (!scm_is_unsigned_integer(values[i], 0, 0xffffff)) scm_out_of_range("bar-workspace-colors", values[i]);
             colors[i] = scm_to_uint32(values[i]);
         }
+        if (!SCM_UNBNDP(urgent_border) && !scm_is_unsigned_integer(urgent_border, 0, 0xffffff)) scm_out_of_range("bar-workspace-colors", urgent_border);
+        colors[8] = SCM_UNBNDP(urgent_border) ? 0x2f343a : scm_to_uint32(urgent_border);
         active->bar.workspace_colors = colors;
         return SCM_UNSPECIFIED;
     }
@@ -654,11 +658,11 @@ struct ConfigRuntime {
         scm_c_define_gsubr("bar-font", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_font));
         scm_c_define_gsubr("bar-output", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_output));
         scm_c_define_gsubr("bar-colors", 4, 0, 0, reinterpret_cast<scm_t_subr>(bar_colors));
-        scm_c_define_gsubr("bar-workspace-colors", 8, 0, 0, reinterpret_cast<scm_t_subr>(bar_workspace_colors));
+        scm_c_define_gsubr("bar-workspace-colors", 8, 1, 0, reinterpret_cast<scm_t_subr>(bar_workspace_colors));
         scm_c_define_gsubr("window-rule", 3, 2, 0, reinterpret_cast<scm_t_subr>(window_rule));
         scm_c_define_gsubr("window-rule-regex", 3, 2, 0, reinterpret_cast<scm_t_subr>(window_rule_regex));
         scm_c_define_gsubr("gaps", 2, 0, 0, reinterpret_cast<scm_t_subr>(set_gaps));
-        scm_c_define_gsubr("border", 3, 0, 0, reinterpret_cast<scm_t_subr>(set_border));
+        scm_c_define_gsubr("border", 3, 1, 0, reinterpret_cast<scm_t_subr>(set_border));
         scm_c_define_gsubr("spawn", 0, 0, 1, reinterpret_cast<scm_t_subr>(spawn_action));
         return scm_c_primitive_load(runtime->path);
     }

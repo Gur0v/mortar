@@ -678,6 +678,9 @@ int main(int argc, char **argv) {
         bool old = std::find(urgent.begin(), urgent.end(), window) != urgent.end();
         if (old != value) {
             if (value) urgent.push_back(window); else std::erase(urgent, window);
+            if (value && config.border().urgent) border_colors.apply(window, *config.border().urgent);
+            else border_colors.apply(window, owner(window) == static_cast<int>(current) && workspaces[current].focused == window
+                ? config.border().focused : config.border().unfocused);
         }
     };
     auto hints_urgent = [&](xcb_window_t window) {
@@ -734,7 +737,8 @@ int main(int argc, char **argv) {
             for (const auto &output : outputs.outputs())
                 for (auto managed : workspaces[output.workspace].windows)
                     border_colors.apply(managed, output.workspace == current && managed == window
-                        ? config.border().focused : config.border().unfocused);
+                        ? config.border().focused : config.border().urgent && std::find(urgent.begin(), urgent.end(), managed) != urgent.end()
+                        ? *config.border().urgent : config.border().unfocused);
             workspaces[current].focused = window;
             auto &history = workspaces[current].focus_history;
             std::erase(history, window);
@@ -845,7 +849,8 @@ int main(int argc, char **argv) {
             auto path = selected ? layout.window_path(window) : std::nullopt;
             const bool highlighted = selected ? path && path->size() > selected->size() &&
                 std::equal(selected->begin(), selected->end(), path->begin()) : window == workspaces[workspace].focused;
-            const uint32_t color = workspace == current && highlighted
+            const uint32_t color = config.border().urgent && std::find(urgent.begin(), urgent.end(), window) != urgent.end()
+                ? *config.border().urgent : workspace == current && highlighted
                 ? config.border().focused : config.border().unfocused;
             border_colors.apply(window, color);
         }
@@ -2445,7 +2450,8 @@ int main(int argc, char **argv) {
             auto *notify = reinterpret_cast<xcb_colormap_notify_event_t *>(event);
             int workspace = owner(notify->window);
             if (notify->_new && workspace >= 0)
-                border_colors.apply(notify->window, static_cast<uint32_t>(workspace) == current &&
+                border_colors.apply(notify->window, config.border().urgent && std::find(urgent.begin(), urgent.end(), notify->window) != urgent.end()
+                    ? *config.border().urgent : static_cast<uint32_t>(workspace) == current &&
                     workspaces[workspace].focused == notify->window ? config.border().focused : config.border().unfocused);
             break;
         }

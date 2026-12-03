@@ -77,7 +77,7 @@ int main(int argc, char **argv) {
     bool wrap_scroll = false;
     std::string font_name = "monospace 10";
     std::array<std::uint32_t, 4> colors{0x000000, 0xffffff, 0x285577, 0x222222};
-    std::optional<std::array<std::uint32_t, 8>> workspace_colors;
+    std::optional<std::array<std::uint32_t, 9>> workspace_colors;
     std::vector<std::string_view> selected_outputs;
     int command = 1;
     if (argc > 1 && std::string_view(argv[1]) == "--mortar-settings") {
@@ -450,10 +450,11 @@ int main(int argc, char **argv) {
         pango_layout_get_pixel_size(layout, &width, &text_height);
         return std::pair{width, text_height};
     };
-    auto text_y = [&] {
+    auto text_origin = [&] {
         PangoRectangle logical;
-        pango_layout_get_pixel_extents(layout, nullptr, &logical);
-        return (static_cast<double>(height) - logical.height) / 2.0 - logical.y;
+        pango_layout_get_extents(layout, nullptr, &logical);
+        return std::pair{static_cast<double>(logical.x) / PANGO_SCALE,
+                         (static_cast<double>(height) - static_cast<double>(logical.height) / PANGO_SCALE) / 2.0 - static_cast<double>(logical.y) / PANGO_SCALE};
     };
         cairo_push_group(cr);
         cairo_set_source_rgb(cr, ((colors[0] >> 16) & 255) / 255.0, ((colors[0] >> 8) & 255) / 255.0,
@@ -566,14 +567,17 @@ int main(int argc, char **argv) {
             set_color({}, workspace_colors ? custom_background : is_urgent ? "#900000" : focused ? color_names[2].c_str() : visible ? "#5f676a" : color_names[3].c_str());
             cairo_rectangle(cr, workspace_right, 0, width, height);
             cairo_fill(cr);
-            set_color({}, workspace_colors ? custom_background : is_urgent ? "#2f343a" : focused ? "#4c7899" : "#333333");
+            char urgent_border[8];
+            std::snprintf(urgent_border, sizeof(urgent_border), "#%06x", workspace_colors ? (*workspace_colors)[8] : 0x2f343a);
+            set_color({}, is_urgent ? urgent_border : workspace_colors ? custom_background : focused ? "#4c7899" : "#333333");
             cairo_rectangle(cr, workspace_right, 0, width, height);
             cairo_rectangle(cr, workspace_right + 1, 1, std::max(0, width - 2), std::max(0, static_cast<int>(height) - 2));
             cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
             cairo_fill(cr);
             cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
-            set_color({}, workspace_colors ? custom_text : is_urgent || focused || visible ? color_names[1].c_str() : "#888888");
-            cairo_move_to(cr, workspace_right + 6, text_y());
+            set_color({}, workspace_colors ? custom_text : is_urgent ? "#ffffff" : focused || visible ? color_names[1].c_str() : "#888888");
+            auto [text_x, text_y] = text_origin();
+            cairo_move_to(cr, workspace_right + 6 - text_x, text_y);
             pango_cairo_show_layout(cr, layout);
             workspace_bounds.emplace_back(workspace_right, std::min(workspace_right + width, status_left));
             bar.workspace_ids.push_back(index);
@@ -628,7 +632,8 @@ int main(int argc, char **argv) {
             int right_border = (block.border || block.urgent) && block.border_right.value_or(1) > 0 ? std::min(block.border_right.value_or(1), bar.width + 1) + 3 : 0;
             int extra = std::max(0, width - left_border - right_border - text_width);
             int offset = block.align == "right" ? extra : block.align == "center" ? extra / 2 : 0;
-            cairo_move_to(cr, left + left_border + offset, text_y());
+            auto [text_x, text_y] = text_origin();
+            cairo_move_to(cr, left + left_border + offset - text_x, text_y);
             pango_cairo_show_layout(cr, layout);
             cairo_restore(cr);
             right = left;
