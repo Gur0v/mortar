@@ -196,7 +196,7 @@ bool Layout::toggle_split(std::uint32_t focused) {
     auto path = selected_path_ ? selected_path_ : window_path(focused);
     if (!path) {
         if (focused || leaf_ || !children_.empty()) return false;
-    } else if (!path->empty()) {
+    } else if (!selected_path_ && !path->empty()) {
         path->pop_back();
     }
     Layout *node = this;

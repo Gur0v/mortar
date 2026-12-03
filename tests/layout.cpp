@@ -159,6 +159,14 @@ int main() {
     check(toggle.geometry({0, 0, 100, 100}) ==
           (std::vector<Placement>{{71, {0, 0, 100, 50}}, {72, {0, 50, 100, 50}}}));
     check(toggle.selected_path() == std::vector<std::size_t>{});
+    auto nested_toggle = Layout::split(Split::horizontal, {
+        Layout::split(Split::horizontal, {Layout::leaf(73), Layout::leaf(74)}), Layout::leaf(75)});
+    check(nested_toggle.focus(73));
+    check(nested_toggle.select_parent(73));
+    check(nested_toggle.selected_path() == std::vector<std::size_t>{0});
+    check(nested_toggle.toggle_split(73));
+    check(nested_toggle.geometry({0, 0, 100, 100}) ==
+          (std::vector<Placement>{{73, {0, 0, 50, 50}}, {74, {0, 50, 50, 50}}, {75, {50, 0, 50, 100}}}));
     auto single = Layout::split(Split::horizontal, {Layout::leaf(75)});
     check(single.toggle_split(75));
     check(single.insert_after(75, Layout::leaf(76)));
