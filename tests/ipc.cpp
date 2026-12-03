@@ -13,7 +13,9 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#ifdef __linux__
 #include <sys/sysmacros.h>
+#endif
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -27,13 +29,21 @@ extern "C" ssize_t recvmsg(int fd, struct msghdr* msg, int flags) {
     return result;
 }
 
-extern "C" int fstatat(int dirfd, const char* path, struct stat* st, int flags) noexcept {
+extern "C" int fstatat(int dirfd, const char* path, struct stat* st, int flags)
+#ifdef __linux__
+    noexcept
+#endif
+{
     if (fail_socket_stat && std::strcmp(path, "socket") == 0) {
         errno = EIO;
         return -1;
     }
+#ifdef __FreeBSD__
+    int result = static_cast<int>(syscall(SYS_fstatat, dirfd, path, st, flags));
+#else
     int result = static_cast<int>(syscall(SYS_newfstatat, dirfd, path, st, flags));
     if (result == 0 && ambiguous_device && S_ISSOCK(st->st_mode)) st->st_dev = makedev(4096, 0);
+#endif
     return result;
 }
 
@@ -225,6 +235,12 @@ int main(int argc, char** argv) {
         try { mortar::Ipc adopted(invalid); } catch (const std::runtime_error&) { rejected = true; }
         check(rejected);
         close(invalid.fd);
+#ifdef __FreeBSD__
+        rejected = false;
+        try { mortar::Ipc adopted(handoff); } catch (const std::runtime_error&) { rejected = true; }
+        check(rejected && fcntl(handoff.fd, F_GETFD) >= 0);
+        close(handoff.fd);
+#else
         for (bool* fault : {&truncate_diag, &ambiguous_device}) {
             auto uncertain = ipc.handoff();
             *fault = true;
@@ -237,7 +253,7 @@ int main(int argc, char** argv) {
         if (child == 0) {
             auto fd = std::to_string(handoff.fd);
             auto inode = std::to_string(handoff.inode);
-            execl("/proc/self/exe", "ipc-test", fd.c_str(), inode.c_str(), path.c_str(), nullptr);
+            execl(argv[0], "ipc-test", fd.c_str(), inode.c_str(), path.c_str(), nullptr);
             _exit(127);
         }
         close(handoff.fd);
@@ -249,10 +265,12 @@ int main(int argc, char** argv) {
         } else {
             check(errno == ENOENT);
         }
+#endif
     }
     {
         mortar::Ipc ipc(path);
         check(lstat(path.c_str(), &st) == 0 && S_ISSOCK(st.st_mode));
+#ifdef __linux__
         int abstract_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         check(abstract_fd >= 0);
         sockaddr_un abstract_address {};
@@ -271,13 +289,17 @@ int main(int argc, char** argv) {
             check(fcntl(abstract_fd, F_GETFD) < 0 && errno == EBADF);
         }
         check(lstat(path.c_str(), &st) == 0 && S_ISSOCK(st.st_mode));
+#endif
         mortar::Ipc other(std::string(directory) + "/other");
         auto wrong = other.handoff();
         wrong.path = path;
         wrong.inode = st.st_ino;
-        rejected = false;
-        try { mortar::Ipc adopted(wrong); } catch (const std::runtime_error&) { rejected = true; }
-        if (rejected) {
+        bool wrong_rejected = false;
+        try { mortar::Ipc adopted(wrong); } catch (const std::runtime_error&) { wrong_rejected = true; }
+#ifdef __FreeBSD__
+        check(wrong_rejected);
+#endif
+        if (wrong_rejected) {
             check(fcntl(wrong.fd, F_GETFD) >= 0);
             close(wrong.fd);
         } else {

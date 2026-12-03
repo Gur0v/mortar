@@ -6,15 +6,17 @@
 #include <cstring>
 #include <cstdio>
 #include <fcntl.h>
+#ifdef __linux__
 #include <linux/netlink.h>
 #include <linux/sock_diag.h>
 #include <linux/unix_diag.h>
+#include <sys/sysmacros.h>
+#endif
 #include <limits>
 #include <stdexcept>
 #include <system_error>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/sysmacros.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -26,6 +28,7 @@ namespace {
 
 enum class Association { unknown, match, mismatch };
 
+#ifdef __linux__
 Association listener_matches(int listener, const struct stat& path) {
     struct stat sock {};
     if (fstat(listener, &sock) < 0 || sock.st_ino == 0 ||
@@ -94,6 +97,9 @@ Association listener_matches(int listener, const struct stat& path) {
     close(fd);
     return result;
 }
+#else
+Association listener_matches(int, const struct stat&) { return Association::unknown; }
+#endif
 }
 
 Ipc::Ipc(const std::string& path) : path_(path) {
@@ -122,11 +128,19 @@ Ipc::Ipc(const std::string& path) : path_(path) {
         if (!mkdtemp(staging.data())) fail("create IPC staging directory");
         stage = open(staging.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (stage < 0) fail("open IPC staging directory");
+#ifdef __FreeBSD__
+        std::string staged_path = "socket";
+#else
         std::string staged_path = "/proc/self/fd/" + std::to_string(stage) + "/socket";
+#endif
         std::memcpy(address.sun_path, staged_path.c_str(), staged_path.size() + 1);
         listener_ = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         if (listener_ < 0) fail("socket");
+#ifdef __FreeBSD__
+        if (bindat(stage, listener_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0) fail("bind");
+#else
         if (bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0) fail("bind");
+#endif
         bound = true;
         if (fstatat(stage, "socket", &st, AT_SYMLINK_NOFOLLOW) < 0) fail("stat socket");
         socket_inode_ = st.st_ino;
@@ -199,7 +213,11 @@ Ipc::Ipc(const Handoff& handoff) : path_(handoff.path) {
         if (!S_ISSOCK(st.st_mode) || st.st_uid != geteuid() || st.st_ino != handoff.inode)
             throw std::runtime_error("inherited IPC socket was replaced");
         auto association = listener_matches(handoff.fd, st);
+#ifdef __FreeBSD__
+        if (association != Association::match) throw std::runtime_error("cannot verify inherited IPC listener");
+#else
         if (association == Association::mismatch) throw std::runtime_error("inherited IPC listener does not match socket");
+#endif
         if (fcntl(handoff.fd, F_SETFD, fd_flags | FD_CLOEXEC) < 0) fail("secure IPC listener");
         socket_inode_ = handoff.inode;
         listener_ = handoff.fd;
@@ -302,10 +320,16 @@ void Ipc::dispatch(const std::vector<pollfd>& ready, const Handler& handler) {
                     }
                     fail("accept");
                 }
+#ifdef __FreeBSD__
+                uid_t uid;
+                gid_t gid;
+                if (clients_.size() >= max_clients || getpeereid(fd, &uid, &gid) < 0 || uid != geteuid()) close(fd);
+#else
                 ucred cred {};
                 socklen_t length = sizeof(cred);
                 if (clients_.size() >= max_clients || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &length) < 0 ||
                     length != sizeof(cred) || cred.uid != geteuid()) close(fd);
+#endif
                 else clients_.push_back({fd, {}, {}});
             }
             continue;

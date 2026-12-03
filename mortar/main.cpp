@@ -35,7 +35,12 @@
 #include <charconv>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#ifdef __FreeBSD__
+#include <sys/sysctl.h>
+#include <limits.h>
+#else
 #include <sys/syscall.h>
+#endif
 #include <thread>
 #include <memory>
 #include <tuple>
@@ -97,7 +102,18 @@ static std::pair<uint32_t, uint32_t> hinted_size(uint32_t width, uint32_t height
 
 int main(int argc, char **argv) {
     std::error_code executable_error;
+#ifdef __FreeBSD__
+    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1};
+    std::array<char, PATH_MAX> executable_buffer{};
+    std::size_t executable_size = executable_buffer.size();
+    if (sysctl(mib, 4, executable_buffer.data(), &executable_size, nullptr, 0) < 0 ||
+        executable_size == 0 || executable_size > executable_buffer.size() ||
+        executable_buffer[0] != '/' || executable_buffer[executable_size - 1] != '\0')
+        executable_error = std::make_error_code(std::errc::no_such_file_or_directory);
+    std::filesystem::path executable(executable_buffer.data());
+#else
     auto executable = std::filesystem::canonical("/proc/self/exe", executable_error);
+#endif
     std::optional<mortar::RestartSnapshot> restart_state;
     int restart_fd = -1, inherited_bar = -1, inherited_ipc = -1;
     std::uint64_t inherited_inode = 0;
@@ -1891,6 +1907,10 @@ int main(int argc, char **argv) {
 
     auto restart = [&] {
         int fd = -1, ipc_fd = -1, xflags = -1;
+#ifdef __FreeBSD__
+        std::string ipc_path;
+        std::function<void(int)> ipc_on_close;
+#endif
         try {
             if (executable_error) throw std::runtime_error("cannot resolve executable path");
             if (outputs.outputs().empty()) throw std::runtime_error("no outputs to restore");
@@ -1925,7 +1945,11 @@ int main(int argc, char **argv) {
             convert(floating_geometry, state.floating_geometry);
             convert(fullscreen, state.fullscreen_geometry);
             auto bytes = mortar::encode_restart_snapshot(state);
+#ifdef __FreeBSD__
+            fd = memfd_create("mortar-restart", MFD_ALLOW_SEALING);
+#else
             fd = static_cast<int>(syscall(SYS_memfd_create, "mortar-restart", MFD_ALLOW_SEALING));
+#endif
             if (fd < 0) throw std::system_error(errno, std::generic_category(), "memfd_create");
             std::size_t offset = 0;
             while (offset < bytes.size()) {
@@ -1937,7 +1961,9 @@ int main(int argc, char **argv) {
             if (fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0)
                 throw std::system_error(errno, std::generic_category(), "seal restart snapshot");
             mortar::Ipc::Handoff handoff{-1, 0, ""};
+#ifndef __FreeBSD__
             if (ipc) { handoff = ipc->handoff(); ipc_fd = handoff.fd; }
+#endif
             auto fd_arg = std::to_string(fd), bar_arg = std::to_string(bar);
             auto ipc_arg = std::to_string(handoff.fd), inode_arg = std::to_string(handoff.inode);
             xflags = fcntl(xcb_get_file_descriptor(c), F_GETFD);
@@ -1948,6 +1974,16 @@ int main(int argc, char **argv) {
             std::vector<char *> pointers;
             for (auto &arg : args) pointers.push_back(arg.data());
             pointers.push_back(nullptr);
+#ifdef __FreeBSD__
+            if (ipc) {
+                ipc_path = ipc->path();
+                ipc_on_close = ipc->on_close;
+                ipc.reset();
+                subscribers.clear();
+                window_subscribers.clear();
+                output_subscribers.clear();
+            }
+#endif
             execv(executable.c_str(), pointers.data());
             throw std::system_error(errno, std::generic_category(), "exec restart");
         } catch (const std::exception &error) {
@@ -1956,6 +1992,17 @@ int main(int argc, char **argv) {
             if (fd >= 0) close(fd);
             if (ipc_fd >= 0) close(ipc_fd);
             std::fprintf(stderr, "mortar: restart failed: %s\n", error.what());
+#ifdef __FreeBSD__
+            if (!ipc_path.empty()) {
+                try {
+                    ipc = std::make_unique<mortar::Ipc>(ipc_path);
+                    ipc->on_close = std::move(ipc_on_close);
+                } catch (const std::exception &ipc_error) {
+                    unsetenv("MORTARSOCK");
+                    std::fprintf(stderr, "mortar: IPC unavailable after restart failure: %s\n", ipc_error.what());
+                }
+            }
+#endif
         }
     };
     auto reload = [&] {

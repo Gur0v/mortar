@@ -407,15 +407,35 @@ begin
   Process.kill('TERM', pid)
   Process.wait(pid)
 
-  [false, true].each do |leader_exits|
+  # These process checks require Linux procfs, including zombie state and process group.
+  if File.file?('/proc/self/stat')
+    [false, true].each do |leader_exits|
+      child_reader, child_writer = IO.pipe
+      code = "child = fork { loop { sleep 1 } }; STDERR.puts(child); STDERR.flush; #{leader_exits ? 'exit!' : 'loop { sleep 1 }'}"
+      pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, RbConfig.ruby, '-e', code, err: child_writer)
+      child_writer.close
+      descendant = Integer(Timeout.timeout(10) { child_reader.gets })
+      sleep 1.2 if leader_exits
+      Process.kill('KILL', pid)
+      Process.wait(pid)
+      Timeout.timeout(10) do
+        loop do
+          state = File.read("/proc/#{descendant}/stat").split[2] rescue 'Z'
+          break if state == 'Z'
+          sleep 0.05
+        end
+      end
+      child_reader.close
+    end
+
     child_reader, child_writer = IO.pipe
-    code = "child = fork { loop { sleep 1 } }; STDERR.puts(child); STDERR.flush; #{leader_exits ? 'exit!' : 'loop { sleep 1 }'}"
+    code = 'child = fork { loop { sleep 1 } }; STDERR.puts(child); STDERR.flush; loop { sleep 1 }'
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, RbConfig.ruby, '-e', code, err: child_writer)
     child_writer.close
     descendant = Integer(Timeout.timeout(10) { child_reader.gets })
-    sleep 1.2 if leader_exits
-    Process.kill('KILL', pid)
-    Process.wait(pid)
+    watchdog = Integer(File.read("/proc/#{descendant}/stat").split[4])
+    Process.kill('KILL', watchdog)
+    Timeout.timeout(10) { Process.wait(pid) }
     Timeout.timeout(10) do
       loop do
         state = File.read("/proc/#{descendant}/stat").split[2] rescue 'Z'
@@ -424,43 +444,26 @@ begin
       end
     end
     child_reader.close
-  end
 
-  child_reader, child_writer = IO.pipe
-  code = 'child = fork { loop { sleep 1 } }; STDERR.puts(child); STDERR.flush; loop { sleep 1 }'
-  pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, RbConfig.ruby, '-e', code, err: child_writer)
-  child_writer.close
-  descendant = Integer(Timeout.timeout(10) { child_reader.gets })
-  watchdog = Integer(File.read("/proc/#{descendant}/stat").split[4])
-  Process.kill('KILL', watchdog)
-  Timeout.timeout(10) { Process.wait(pid) }
-  Timeout.timeout(10) do
-    loop do
-      state = File.read("/proc/#{descendant}/stat").split[2] rescue 'Z'
-      break if state == 'Z'
-      sleep 0.05
+    child_reader, child_writer = IO.pipe
+    code = 'child = fork { loop { sleep 1 } }; STDERR.puts(child); STDERR.flush; STDOUT.write(%Q({"version":1}\n[invalid]\n)); STDOUT.flush; loop { sleep 1 }'
+    pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, RbConfig.ruby, '-e', code, err: child_writer)
+    child_writer.close
+    descendant = Integer(Timeout.timeout(10) { child_reader.gets })
+    diagnostics = Thread.new { child_reader.read }
+    Timeout.timeout(10) do
+      loop do
+        state = File.read("/proc/#{descendant}/stat").split[2] rescue 'Z'
+        break if state == 'Z'
+        sleep 0.05
+      end
     end
+    Process.kill('TERM', pid)
+    _, status = Process.wait2(pid)
+    output = diagnostics.value
+    abort "bar failed: #{output}" unless status.success?
+    child_reader.close
   end
-  child_reader.close
-
-  child_reader, child_writer = IO.pipe
-  code = 'child = fork { loop { sleep 1 } }; STDERR.puts(child); STDERR.flush; STDOUT.write(%Q({"version":1}\n[invalid]\n)); STDOUT.flush; loop { sleep 1 }'
-  pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, RbConfig.ruby, '-e', code, err: child_writer)
-  child_writer.close
-  descendant = Integer(Timeout.timeout(10) { child_reader.gets })
-  diagnostics = Thread.new { child_reader.read }
-  Timeout.timeout(10) do
-    loop do
-      state = File.read("/proc/#{descendant}/stat").split[2] rescue 'Z'
-      break if state == 'Z'
-      sleep 0.05
-    end
-  end
-  Process.kill('TERM', pid)
-  _, status = Process.wait2(pid)
-  output = diagnostics.value
-  abort "bar failed: #{output}" unless status.success?
-  child_reader.close
 ensure
   reader.close
   Process.kill('TERM', server) rescue nil
