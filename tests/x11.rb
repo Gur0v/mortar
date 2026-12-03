@@ -117,7 +117,15 @@ Dir.mktmpdir('mortar-test-') do |dir|
     end
     [input_reader, input_writer, output_reader, output_writer].each(&:close)
     File.unlink(File.join(dir, 'mortarbar'))
-    env['PATH'] = env.fetch('PATH').split(File::PATH_SEPARATOR).reject { |path| File.executable?(File.join(path, 'mortarbar')) }.join(File::PATH_SEPARATOR)
+    xkb_dir = File.join(dir, 'xkb-bin')
+    Dir.mkdir(xkb_dir)
+    setxkbmap = ENV.fetch('PATH').split(File::PATH_SEPARATOR).map { |path| File.expand_path('setxkbmap', path) }.find { |path| File.executable?(path) }
+    abort 'setxkbmap not found' unless setxkbmap
+    File.symlink(setxkbmap, File.join(xkb_dir, 'setxkbmap'))
+    File.symlink(File.expand_path(ARGV.fetch(2)), File.join(xkb_dir, 'mortarbar'))
+    xkb_env = env.merge('PATH' => "#{xkb_dir}#{File::PATH_SEPARATOR}#{env.fetch('PATH')}")
+    env['PATH'] = xkb_env.fetch('PATH').split(File::PATH_SEPARATOR).reject { |path| File.executable?(File.join(path, 'mortarbar')) }.join(File::PATH_SEPARATOR)
+    abort 'Keyboard regression setup failed' if env.fetch('PATH').split(File::PATH_SEPARATOR).include?(xkb_dir)
     client_input, client_writer = IO.pipe
     client_reader, client_output = IO.pipe
     client = Process.spawn(env, ARGV.fetch(1), 'grab-conflict', in: client_input, out: client_output)
@@ -199,19 +207,19 @@ Dir.mktmpdir('mortar-test-') do |dir|
     _, status = Timeout.timeout(10) { Process.wait2(wm) }
     wm = nil
     abort "Window manager shutdown failed:\n#{File.read(wm_error_path)}" unless status.success?
-    abort 'French keyboard setup failed' unless system(env, 'setxkbmap', '-layout', 'fr', out: File::NULL)
+    abort 'French keyboard setup failed' unless system(xkb_env, 'setxkbmap', '-layout', 'fr', out: File::NULL)
     wm = Process.spawn(env, ARGV.fetch(0), out: File::NULL, err: wm_error_path)
     %w[switch move].each do |mode|
       abort "French keyboard check failed: #{mode}" unless system(env, ARGV.fetch(1), mode, out: File::NULL)
     end
     abort 'Keyboard group setup failed' unless
-      system(env, 'setxkbmap', '-layout', 'us,fr', '-option', 'grp:alt_shift_toggle', out: File::NULL)
+      system(xkb_env, 'setxkbmap', '-layout', 'us,fr', '-option', 'grp:alt_shift_toggle', out: File::NULL)
     abort 'Keyboard group check failed' unless system(env, ARGV.fetch(1), 'group', out: File::NULL)
     Process.kill('TERM', wm)
     _, status = Timeout.timeout(10) { Process.wait2(wm) }
     wm = nil
     abort "Window manager shutdown failed:\n#{File.read(wm_error_path)}" unless status.success?
-    abort 'Keyboard reset failed' unless system(env, 'setxkbmap', '-layout', 'us', out: File::NULL)
+    abort 'Keyboard reset failed' unless system(xkb_env, 'setxkbmap', '-layout', 'us', out: File::NULL)
     File.write(config, "(bind-key 50 8 (lambda () (workspace 3)))\n(error \"broken configuration\")\n")
     error_path = File.join(dir, 'config.log')
     wm = Process.spawn(env, ARGV.fetch(0), out: File::NULL, err: error_path)
