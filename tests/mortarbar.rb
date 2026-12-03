@@ -431,7 +431,6 @@ begin
     Process.wait(pid)
   end
 
-  # These process checks require Linux procfs, including zombie state and process group.
   if File.file?('/proc/self/stat')
     [false, true].each do |leader_exits|
       child_reader, child_writer = IO.pipe
