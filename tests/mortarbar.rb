@@ -505,7 +505,7 @@ begin
 
   unless multi
     ready_reader, ready_writer = IO.pipe
-    code = 'trap("USR1") { STDOUT.close; STDERR.write("closed"); STDERR.flush }; STDERR.puts(Process.pid); STDERR.flush; sleep 30'
+    code = 'trap("USR1") { STDOUT.reopen(File::NULL, "w"); STDERR.write("closed"); STDERR.flush }; STDERR.puts(Process.pid); STDERR.flush; sleep 30'
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, RbConfig.ruby, '-e', code, err: ready_writer)
     ready_writer.close
     status_pid = Integer(Timeout.timeout(10) { ready_reader.gets })
