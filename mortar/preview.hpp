@@ -23,6 +23,8 @@ private:
     xcb_atom_t compositor_ = XCB_NONE;
     xcb_window_t compositor_owner_ = XCB_NONE;
     uint8_t xfixes_event_ = 0;
+    uint32_t translucent_pixel_ = 0;
+    uint32_t opaque_pixel_ = 0;
     std::optional<Rect> bounds_;
 };
 

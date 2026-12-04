@@ -24,7 +24,7 @@ PreviewOverlay::PreviewOverlay(xcb_connection_t *connection, xcb_screen_t *scree
     const auto *shape = xcb_get_extension_data(connection, &xcb_shape_id);
     const auto *render = xcb_get_extension_data(connection, &xcb_render_id);
     const auto *xfixes = xcb_get_extension_data(connection, &xcb_xfixes_id);
-    if (!shape || !shape->present || !render || !render->present || !xfixes || !xfixes->present) return;
+    if (!shape || !shape->present || !xfixes || !xfixes->present) return;
     xfixes_event_ = xfixes->first_event;
     Reply<xcb_xfixes_query_version_reply_t> xfixes_version{
         xcb_xfixes_query_version_reply(connection, xcb_xfixes_query_version(connection, 2, 0), nullptr), &std::free};
@@ -45,14 +45,11 @@ PreviewOverlay::PreviewOverlay(xcb_connection_t *connection, xcb_screen_t *scree
     if (!atom) return;
     compositor_ = atom->atom;
     Reply<xcb_render_query_pict_formats_reply_t> formats{
-        xcb_render_query_pict_formats_reply(connection, xcb_render_query_pict_formats(connection), nullptr), &std::free};
-    if (!formats) return;
+        render && render->present ? xcb_render_query_pict_formats_reply(connection, xcb_render_query_pict_formats(connection), nullptr) : nullptr, &std::free};
     xcb_visualid_t visual_id = XCB_NONE;
-    uint32_t pixel = 0;
-    auto pict_screen = xcb_render_query_pict_formats_screens_iterator(formats.get());
+    auto pict_screen = formats ? xcb_render_query_pict_formats_screens_iterator(formats.get()) : xcb_render_pictscreen_iterator_t{};
     for (int i = 0; i < screen_number && pict_screen.rem; ++i) xcb_render_pictscreen_next(&pict_screen);
-    if (!pict_screen.rem) return;
-    for (auto depth = xcb_render_pictscreen_depths_iterator(pict_screen.data); depth.rem && !visual_id; xcb_render_pictdepth_next(&depth)) {
+    for (auto depth = pict_screen.rem ? xcb_render_pictscreen_depths_iterator(pict_screen.data) : xcb_render_pictdepth_iterator_t{}; depth.rem && !visual_id; xcb_render_pictdepth_next(&depth)) {
         if (depth.data->depth != 32) continue;
         for (auto visual = xcb_render_pictdepth_visuals_iterator(depth.data); visual.rem && !visual_id; xcb_render_pictvisual_next(&visual)) {
             for (auto format = xcb_render_query_pict_formats_formats_iterator(formats.get()); format.rem; xcb_render_pictforminfo_next(&format)) {
@@ -63,19 +60,32 @@ PreviewOverlay::PreviewOverlay(xcb_connection_t *connection, xcb_screen_t *scree
                     f.direct.alpha_shift > 24 || f.direct.red_shift > 24 ||
                     f.direct.green_shift > 24 || f.direct.blue_shift > 24) continue;
                 visual_id = visual.data->visual;
-                pixel = (128u << f.direct.alpha_shift) | (23u << f.direct.red_shift) |
+                translucent_pixel_ = (128u << f.direct.alpha_shift) | (23u << f.direct.red_shift) |
                     (79u << f.direct.green_shift) | (122u << f.direct.blue_shift);
+                opaque_pixel_ = (255u << f.direct.alpha_shift) | (46u << f.direct.red_shift) |
+                    (158u << f.direct.green_shift) | (244u << f.direct.blue_shift);
                 break;
             }
         }
     }
-    if (!visual_id) return;
-    auto colormap = xcb_generate_id(connection);
-    if (!checked(connection, xcb_create_colormap_checked(connection, XCB_COLORMAP_ALLOC_NONE, colormap, screen->root, visual_id))) return;
-    colormap_ = colormap;
+    uint8_t window_depth = 32;
+    if (!visual_id) {
+        visual_id = screen->root_visual;
+        window_depth = screen->root_depth;
+        Reply<xcb_alloc_color_reply_t> color{xcb_alloc_color_reply(connection,
+            xcb_alloc_color(connection, screen->default_colormap, 46 * 257, 158 * 257, 244 * 257), nullptr), &std::free};
+        if (!color) return;
+        opaque_pixel_ = translucent_pixel_ = color->pixel;
+    }
+    auto colormap = screen->default_colormap;
+    if (window_depth == 32 && visual_id != screen->root_visual) {
+        colormap = xcb_generate_id(connection);
+        if (!checked(connection, xcb_create_colormap_checked(connection, XCB_COLORMAP_ALLOC_NONE, colormap, screen->root, visual_id))) return;
+        colormap_ = colormap;
+    }
     auto window = xcb_generate_id(connection);
-    const uint32_t values[] = {pixel, 0, 1, colormap};
-    if (!checked(connection, xcb_create_window_checked(connection, 32, window, screen->root,
+    const uint32_t values[] = {opaque_pixel_, 0, 1, colormap};
+    if (!checked(connection, xcb_create_window_checked(connection, window_depth, window, screen->root,
             0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, visual_id,
             XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_COLORMAP, values))) return;
     window_ = window;
@@ -108,10 +118,9 @@ void PreviewOverlay::show(Rect bounds) {
         return;
     }
     bounds_ = bounds;
-    if (compositor_owner_ == XCB_NONE) {
-        xcb_unmap_window(connection_, window_);
-        return;
-    }
+    uint32_t pixel = compositor_owner_ ? translucent_pixel_ : opaque_pixel_;
+    xcb_change_window_attributes(connection_, window_, XCB_CW_BACK_PIXEL, &pixel);
+    xcb_clear_area(connection_, false, window_, 0, 0, 0, 0);
     const uint32_t values[] = {static_cast<uint32_t>(bounds.x), static_cast<uint32_t>(bounds.y),
         static_cast<uint32_t>(bounds.width), static_cast<uint32_t>(bounds.height), XCB_STACK_MODE_ABOVE};
     xcb_configure_window(connection_, window_, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
@@ -124,8 +133,7 @@ void PreviewOverlay::handle_event(const xcb_generic_event_t *event) {
     auto *selection = reinterpret_cast<const xcb_xfixes_selection_notify_event_t *>(event);
     if (selection->window != window_ || selection->selection != compositor_) return;
     compositor_owner_ = selection->owner;
-    if (!compositor_owner_) xcb_unmap_window(connection_, window_);
-    else if (bounds_) show(*bounds_);
+    if (bounds_) show(*bounds_);
 }
 
 void PreviewOverlay::hide() {

@@ -1,7 +1,7 @@
 require 'timeout'
 
 reader, writer = IO.pipe
-server = Process.spawn('Xvfb', '-noreset', '-displayfd', '3', '-screen', '0', '800x600x24', 3 => writer, out: File::NULL, err: File::NULL)
+server = Process.spawn('Xvfb', '-noreset', '-displayfd', '3', '-screen', '0', "800x600x#{ARGV[1] || 24}", *ARGV.drop(2), 3 => writer, out: File::NULL, err: File::NULL)
 writer.close
 begin
   display = Timeout.timeout(10) { reader.gets }
