@@ -20,6 +20,7 @@ struct Host {
     bool reenter = false;
     mortar::Split split = mortar::Split::horizontal;
     mortar::Direction direction = mortar::Direction::left;
+    int pixels = 0;
     bool closed = false;
     std::uint32_t target = 0;
     std::vector<mortar::Config::WindowAction> window_actions;
@@ -101,6 +102,15 @@ int main() {
     check(config.load(path) && config.mouse_modifier() == 0);
     write("#t");
     check(config.load(path) && !config.mouse_modifier());
+    config.focused_resize([](void *data, mortar::Direction direction, int pixels) {
+        auto &host = *static_cast<Host *>(data);
+        host.direction = direction;
+        host.pixels = pixels;
+    });
+    check(config.evaluate("(resize-focused 'down -20)").success);
+    check(host.direction == mortar::Direction::down && host.pixels == -20);
+    check(!config.evaluate("(resize-focused 'down 0)").success);
+    check(!config.evaluate("(resize-focused 'bad 20)").success);
     check(config.bar().bottom && config.bar().font == "monospace 10" &&
           config.bar().background == 0x000000 && config.bar().foreground == 0xffffff &&
           config.bar().focused == 0x285577 && config.bar().unfocused == 0x333333);

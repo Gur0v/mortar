@@ -242,6 +242,46 @@ int main() {
     check(live.geometry({0, 0, 100, 100}) ==
           (std::vector<Placement>{{10, {0, 0, 100, 25}}, {13, {0, 25, 100, 25}},
                                   {11, {0, 50, 100, 50}}}));
+    auto focused_resize = Layout::split(Split::horizontal, {Layout::leaf(201), Layout::leaf(202)});
+    check(focused_resize.resize_focused(202, Direction::right, 20, {0, 0, 100, 100}));
+    check(focused_resize.geometry({0, 0, 100, 100}) ==
+          (std::vector<Placement>{{201, {0, 0, 30, 100}}, {202, {30, 0, 70, 100}}}));
+    check(focused_resize.resize_focused(202, Direction::right, -20, {0, 0, 100, 100}));
+    auto focused_nested = Layout::split(Split::vertical, {
+        Layout::split(Split::horizontal, {Layout::leaf(203), Layout::leaf(204)}), Layout::leaf(205)});
+    check(focused_nested.resize_focused(203, Direction::down, 20, {0, 0, 100, 100}));
+    check(focused_nested.geometry({0, 0, 100, 100}) ==
+          (std::vector<Placement>{{203, {0, 0, 50, 70}}, {204, {50, 0, 50, 70}}, {205, {0, 70, 100, 30}}}));
+    check(focused_nested.resize_focused(205, Direction::down, -1000, {0, 0, 100, 100}));
+    check(!focused_nested.resize_focused(205, Direction::down, -20, {0, 0, 100, 100}));
+    check(!focused_nested.resize_focused(999, Direction::right, 20, {0, 0, 100, 100}));
+    auto both_edges = Layout::split(Split::horizontal, {Layout::leaf(206), Layout::leaf(207), Layout::leaf(208)});
+    check(both_edges.resize(207, Direction::right, 32, {0, 0, 100, 100}, true));
+    check(both_edges.resize_focused(207, Direction::right, 20, {0, 0, 100, 100}));
+    check(both_edges.geometry({0, 0, 100, 100}) ==
+          (std::vector<Placement>{{206, {0, 0, 14, 100}}, {207, {14, 0, 85, 100}}, {208, {99, 0, 1, 100}}}));
+    auto ancestor_snapshot = Layout::split(Split::horizontal, {Layout::leaf(212),
+        Layout::split(Split::horizontal, {Layout::leaf(213), Layout::leaf(214)})}).snapshot();
+    ancestor_snapshot.children[1].weights = {1, 49};
+    auto ancestor_resize = Layout::restore(ancestor_snapshot);
+    check(ancestor_resize.resize_focused(214, Direction::left, 20, {0, 0, 100, 100}));
+    const auto ancestor_geometry = ancestor_resize.geometry({0, 0, 100, 100});
+    check(ancestor_geometry[2].bounds.width > 49);
+    check(ancestor_geometry[1].bounds.width >= 1);
+    ancestor_snapshot.children[1].weights = {5, 45};
+    auto partial_ancestor = Layout::restore(ancestor_snapshot);
+    check(partial_ancestor.resize_focused(214, Direction::left, 20, {0, 0, 100, 100}));
+    const auto partial_geometry = partial_ancestor.geometry({0, 0, 100, 100});
+    check(partial_geometry[2].bounds.width == 65);
+    check(partial_geometry[1].bounds.width >= 1);
+    auto selected_resize = Layout::split(Split::vertical, {
+        Layout::split(Split::horizontal, {Layout::leaf(209), Layout::leaf(210)}), Layout::leaf(211)});
+    check(selected_resize.select_parent(209));
+    const auto selection_before_resize = selected_resize.selected_path();
+    check(selected_resize.resize_focused(209, Direction::right, 20, {0, 0, 100, 100}));
+    check(selected_resize.selected_path() == selection_before_resize);
+    check(selected_resize.geometry({0, 0, 100, 100}) ==
+          (std::vector<Placement>{{209, {0, 0, 70, 50}}, {210, {70, 0, 30, 50}}, {211, {0, 50, 100, 50}}}));
     auto changed = Layout::split(Split::horizontal, {Layout::leaf(31), Layout::leaf(32)});
     check(changed.resize(31, Direction::right, 10, {0, 0, 100, 20}));
     check(changed.geometry({0, 0, 100, 20}) ==

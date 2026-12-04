@@ -101,6 +101,7 @@ public:
         rename_workspace_ = rename;
         switch_workspace_name_ = switch_name;
     }
+    void focused_resize(ResizeAction action) noexcept { focused_resize_ = action; }
     Evaluation evaluate(const std::string &expression);
     bool load(const char *path);
     bool stage(const char *path);
@@ -129,6 +130,7 @@ private:
     FocusAction focus_;
     FocusAction move_;
     ResizeAction resize_;
+    ResizeAction focused_resize_ = nullptr;
     CloseAction close_;
     SpawnAction spawn_;
     WindowActionCallback window_action_;

@@ -309,7 +309,7 @@ int main(int argc, char **argv) {
         std::function<void(mortar::Direction)> focus;
         std::function<void(bool)> focus_sibling;
         std::function<void(mortar::Direction)> move_direction;
-        std::function<void(mortar::Direction, int)> resize;
+        std::function<void(mortar::Direction, int)> resize, resize_focused;
         std::function<void(xcb_window_t)> close;
         std::function<void()> scratch_toggle, toggle_split, focus_mode_toggle, focus_parent, focus_child;
         std::function<void(xcb_window_t)> scratch_send;
@@ -1337,7 +1337,7 @@ int main(int argc, char **argv) {
             tile();
         }
         if (ws.layout.contains(target)) {
-            if (ws.layout.resize(target, direction, pixels, bounds())) tile();
+            if (ws.layout.resize(target, direction, pixels, mortar::outer_gap(usable(bounds()), config.gaps().outer))) tile();
         } else if (std::find(ws.floating.begin(), ws.floating.end(), target) != ws.floating.end()) {
             std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry{
                 xcb_get_geometry_reply(c, xcb_get_geometry(c, target), nullptr), &std::free};
@@ -1367,6 +1367,14 @@ int main(int argc, char **argv) {
     };
     actions.resize = [&](mortar::Direction direction, int pixels) {
         resize_window(workspaces[current].focused, direction, pixels);
+    };
+    config.focused_resize([](void *host, mortar::Direction direction, int pixels) {
+        static_cast<Actions *>(host)->resize_focused(direction, pixels);
+    });
+    actions.resize_focused = [&](mortar::Direction direction, int pixels) {
+        auto &ws = workspaces[current];
+        if (is_fullscreen(ws.focused) != fullscreen.end() || !ws.layout.contains(ws.focused)) return;
+        if (ws.layout.resize_focused(ws.focused, direction, pixels, mortar::outer_gap(usable(bounds()), config.gaps().outer))) tile();
     };
     actions.close = [&](xcb_window_t window) {
         if (window && owner(window) < 0) throw std::runtime_error("unmanaged window");

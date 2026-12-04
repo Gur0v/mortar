@@ -38,14 +38,17 @@
  '((h . left) (j . down) (k . up) (l . right)
    (Left . left) (Down . down) (Up . up) (Right . right)))
 
-;; Alt+Control+arrow grows the focused window or selected container by 10
-;; pixels at that edge. Tiled resizing needs a suitable split boundary.
-;; Use a negative amount to shrink instead.
 (for-each
  (lambda (entry)
    (let ((key (car entry)) (direction (cdr entry)))
      (bind-key (list 'alt 'control key) (lambda () (resize direction 10)))))
  '((Left . left) (Down . down) (Up . up) (Right . right)))
+
+(for-each
+ (lambda (entry)
+   (bind-key (list 'control 'mod4 (car entry))
+             (lambda () (resize-focused (cadr entry) (caddr entry)))))
+ '((Left right -20) (Right right 20) (Up down -20) (Down down 20)))
 
 ;; Windows and session.
 (bind-key '(alt shift q) close)

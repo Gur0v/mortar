@@ -84,13 +84,26 @@ Dir.mktmpdir('mortar-multimonitor-') do |dir|
     end
     left = windows.map { |w| geometry(display, w) }
     raise "left layout missing dock or gaps: #{left.inspect}" unless left.all? { |g| g[0] >= 5 && g[0] + g[2] < 800 && g[1] >= 35 && g[3] < 565 }
-    socket = UNIXSocket.new(ENV['MORTARSOCK'])
-    request = 'eval (workspace 2)'
-    socket.write([request.bytesize].pack('N') + request)
-    length = socket.read(4).unpack1('N')
-    response = socket.read(length)
-    socket.close
-    raise "workspace switch failed: #{response}" if response.include?('error')
+    request = lambda do |action|
+      socket = UNIXSocket.new(ENV['MORTARSOCK'])
+      command = "eval #{action}"
+      socket.write([command.bytesize].pack('N') + command)
+      length = socket.read(4).unpack1('N')
+      response = socket.read(length)
+      socket.close
+      raise "action failed: #{response}" if response.include?('error')
+    end
+    request.call("(toggle-split)")
+    wait_for { windows.map { |w| geometry(display, w)[1] }.uniq.size == 2 }
+    ["(resize 'up 50)", "(resize-focused 'up 50)"].each do |action|
+      before_resize = geometry(display, windows.last)
+      request.call(action)
+      after_resize = wait_for { g = geometry(display, windows.last); g if g[3] != before_resize[3] }
+      raise "#{action} changed height by #{after_resize[3] - before_resize[3]}" unless after_resize[3] - before_resize[3] == 50
+    end
+    request.call("(toggle-split)")
+    wait_for { windows.map { |w| geometry(display, w)[0] }.uniq.size == 2 }
+    request.call('(workspace 2)')
     right = X.XCreateSimpleWindow(display, root, 0, 0, 100, 100, 0, 0, 0)
     X.XMapWindow(display, right)
     X.XSync(display, 0)

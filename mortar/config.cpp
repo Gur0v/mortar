@@ -306,6 +306,20 @@ struct ConfigRuntime {
         return SCM_UNSPECIFIED;
     }
 
+    static SCM resize_focused_action(SCM value, SCM amount) {
+        require_action("resize-focused");
+        auto dir = direction(value, "resize-focused");
+        if (!scm_is_signed_integer(amount, -65535, 65535) || scm_is_true(scm_zero_p(amount)))
+            scm_out_of_range("resize-focused", amount);
+        bool failed = false;
+        try {
+            if (active->config->focused_resize_) active->config->focused_resize_(active->config->host_, dir, scm_to_int(amount));
+            else failed = true;
+        } catch (...) { failed = true; }
+        if (failed) scm_misc_error("resize-focused", "native action failed", SCM_EOL);
+        return SCM_UNSPECIFIED;
+    }
+
     static std::uint32_t target(SCM value, const char *name) {
         if (SCM_UNBNDP(value)) return 0;
         if (!scm_is_unsigned_integer(value, 1, UINT32_MAX)) scm_out_of_range(name, value);
@@ -628,6 +642,7 @@ struct ConfigRuntime {
         scm_c_define_gsubr("split", 1, 0, 0, reinterpret_cast<scm_t_subr>(split_action));
         scm_c_define_gsubr("move", 1, 0, 0, reinterpret_cast<scm_t_subr>(move_direction_action));
         scm_c_define_gsubr("resize", 2, 0, 0, reinterpret_cast<scm_t_subr>(resize_action));
+        scm_c_define_gsubr("resize-focused", 2, 0, 0, reinterpret_cast<scm_t_subr>(resize_focused_action));
         scm_c_define_gsubr("focus", 1, 0, 0, reinterpret_cast<scm_t_subr>(focus_action));
         scm_c_define_gsubr("close", 0, 1, 0, reinterpret_cast<scm_t_subr>(close_action));
         scm_c_define_gsubr("exit", 0, 0, 0, reinterpret_cast<scm_t_subr>(exit_action));

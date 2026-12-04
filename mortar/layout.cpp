@@ -522,6 +522,10 @@ bool Layout::move(std::uint32_t window, Direction direction) {
 }
 
 bool Layout::resize(std::uint32_t window, Direction direction, int pixels, Rect bounds, bool clamp) {
+    return resize_impl(window, direction, pixels, bounds, clamp, false, std::numeric_limits<std::size_t>::max());
+}
+
+bool Layout::resize_impl(std::uint32_t window, Direction direction, int pixels, Rect bounds, bool clamp, bool ancestors, std::size_t max_depth) {
     if (pixels == 0 || (direction != Direction::left && direction != Direction::right &&
                         direction != Direction::up && direction != Direction::down)) return false;
     if (bounds.width < 0 || bounds.height < 0 ||
@@ -560,7 +564,7 @@ bool Layout::resize(std::uint32_t window, Direction direction, int pixels, Rect 
             path.push_back(i);
             if ((!selected_path_ || path.size() < selected_path_->size()) && self(self, node.children_[i], child_area)) return true;
             path.pop_back();
-            if (found || node.direction_ != axis || extent == 0 ||
+            if (found || path.size() >= max_depth || node.direction_ != axis || extent == 0 ||
                 (clamp && extent > std::numeric_limits<std::uint16_t>::max()) ||
                 (previous ? i == 0 : i + 1 == node.children_.size())) return false;
             found = true;
@@ -609,6 +613,7 @@ bool Layout::resize(std::uint32_t window, Direction direction, int pixels, Rect 
                 if (target == boundary) {
                     node.weights_[i] = original_i;
                     node.weights_[other] = original_other;
+                    if (ancestors) found = false;
                     return false;
                 }
             } else {
@@ -623,6 +628,48 @@ bool Layout::resize(std::uint32_t window, Direction direction, int pixels, Rect 
         return false;
     };
     return resize_in(resize_in, *this, bounds);
+}
+
+bool Layout::resize_focused(std::uint32_t window, Direction direction, int pixels, Rect bounds) {
+    if (direction != Direction::left && direction != Direction::right &&
+        direction != Direction::up && direction != Direction::down) return false;
+    const auto opposite = direction == Direction::left ? Direction::right :
+                          direction == Direction::right ? Direction::left :
+                          direction == Direction::up ? Direction::down : Direction::up;
+    auto selection = std::move(selected_path_);
+    selected_path_.reset();
+    try {
+        const auto before = geometry(bounds);
+        auto original = std::find_if(before.begin(), before.end(), [window](const Placement &p) { return p.window == window; });
+        if (original == before.end()) {
+            selected_path_ = std::move(selection);
+            return false;
+        }
+        const bool horizontal = direction == Direction::left || direction == Direction::right;
+        const int size = horizontal ? original->bounds.width : original->bounds.height;
+        bool changed = false;
+        auto remaining = static_cast<std::int64_t>(pixels);
+        const auto window_depth = window_path(window)->size();
+        for (auto edge : {direction, opposite}) {
+            for (std::size_t depth = window_depth; depth > 0 && remaining; --depth) {
+                const int amount = static_cast<int>(std::clamp(remaining,
+                    static_cast<std::int64_t>(std::numeric_limits<int>::min()),
+                    static_cast<std::int64_t>(std::numeric_limits<int>::max())));
+                if (!resize_impl(window, edge, amount, bounds, true, false, depth)) continue;
+                changed = true;
+                const auto after = geometry(bounds);
+                auto current = std::find_if(after.begin(), after.end(), [window](const Placement &p) { return p.window == window; });
+                const int new_size = horizontal ? current->bounds.width : current->bounds.height;
+                remaining = static_cast<std::int64_t>(pixels) - (static_cast<std::int64_t>(new_size) - size);
+                if ((pixels > 0 && remaining < 0) || (pixels < 0 && remaining > 0)) remaining = 0;
+            }
+        }
+        selected_path_ = std::move(selection);
+        return changed;
+    } catch (...) {
+        selected_path_ = std::move(selection);
+        throw;
+    }
 }
 
 std::vector<Placement> Layout::geometry(Rect bounds) const {

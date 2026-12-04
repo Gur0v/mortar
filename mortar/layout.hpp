@@ -58,10 +58,13 @@ public:
     bool drop(std::uint32_t window, std::uint32_t target, std::optional<Direction> edge);
     bool replace(std::uint32_t window, std::uint32_t replacement);
     bool resize(std::uint32_t window, Direction direction, int pixels, Rect bounds, bool clamp = false);
+
+    bool resize_focused(std::uint32_t window, Direction direction, int pixels, Rect bounds);
     bool contains(std::uint32_t window) const;
     std::vector<Placement> geometry(Rect bounds) const;
 
 private:
+    bool resize_impl(std::uint32_t window, Direction direction, int pixels, Rect bounds, bool clamp, bool ancestors, std::size_t max_depth);
     Layout(bool leaf, std::uint32_t window, Split direction, std::vector<Layout> children);
     void arrange(Rect bounds, std::vector<Placement> &result) const;
     void identities(std::vector<std::uint32_t> &result) const;
