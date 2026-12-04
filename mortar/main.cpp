@@ -28,6 +28,7 @@
 #include <functional>
 #include <system_error>
 #include <stdexcept>
+#include <span>
 #include <poll.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -815,8 +816,21 @@ int main(int argc, char **argv) {
     std::vector<std::pair<xcb_window_t, std::vector<uint32_t>>> drag_hints;
     std::optional<std::vector<mortar::Placement>> drag_pending;
     std::chrono::steady_clock::time_point drag_deadline;
+    struct TileConfigure {
+        xcb_window_t window;
+        uint16_t mask;
+        std::array<uint32_t, 6> values;
+    };
+    auto configure_tile = [&](std::vector<TileConfigure> *batch, xcb_window_t window, uint16_t mask,
+                              std::span<const uint32_t> values) {
+        if (batch) {
+            auto &request = batch->emplace_back(TileConfigure{window, mask, {}});
+            std::copy(values.begin(), values.end(), request.values.begin());
+        } else xcb_configure_window(c, window, mask, values.data());
+    };
     auto tile_placements = [&](uint32_t workspace, mortar::Rect gap_bounds, bool cached,
-                               const std::vector<mortar::Placement> *previous = nullptr) {
+                               const std::vector<mortar::Placement> *previous = nullptr,
+                               std::vector<TileConfigure> *batch = nullptr) {
         auto placements = workspaces[workspace].layout.geometry(gap_bounds);
         std::vector<xcb_get_property_cookie_t> hint_requests(placements.size());
         for (std::size_t i = 0; i < placements.size(); ++i) {
@@ -860,12 +874,22 @@ int main(int argc, char **argv) {
                     found->second.data(), found->second.size());
             const uint32_t values[] = {static_cast<uint32_t>(placement.bounds.x),
                                        static_cast<uint32_t>(placement.bounds.y), tile_width, tile_height, border};
-            xcb_configure_window(c, placement.window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+            configure_tile(batch, placement.window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
                                  XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT |
                                  XCB_CONFIG_WINDOW_BORDER_WIDTH, values);
         }
     };
-    auto tile = [&] {
+    constexpr uint32_t managed_events = XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_PROPERTY_CHANGE |
+                                        XCB_EVENT_MASK_COLOR_MAP_CHANGE;
+    auto set_crossing_events = [&](bool enabled) {
+        const uint32_t mask = enabled ? managed_events : managed_events & ~XCB_EVENT_MASK_ENTER_WINDOW;
+        for (const auto &output : outputs.outputs())
+            for (auto window : workspaces[output.workspace].windows)
+                xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &mask);
+    };
+    auto tile = [&](bool preserve_focus = false) {
+        std::vector<TileConfigure> requests;
+        auto *batch = preserve_focus ? &requests : nullptr;
         drag_gap_bounds.reset();
         drag_hints.clear();
         drag_pending.reset();
@@ -893,22 +917,22 @@ int main(int argc, char **argv) {
             const uint32_t border = std::min<uint32_t>(config.border().width,
                 (std::min(outer_width, outer_height) - 1) / 2);
             const uint32_t values[] = {outer_width - 2 * border, outer_height - 2 * border, border};
-            xcb_configure_window(c, window, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT |
+            configure_tile(batch, window, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT |
                 XCB_CONFIG_WINDOW_BORDER_WIDTH, values);
         }
         const auto gap_bounds = mortar::outer_gap(usable(output.bounds), config.gaps().outer);
-        tile_placements(workspace, gap_bounds, false);
-        const uint32_t above = XCB_STACK_MODE_ABOVE;
+        tile_placements(workspace, gap_bounds, false, nullptr, batch);
+        const uint32_t above[] = {XCB_STACK_MODE_ABOVE};
         for (auto window : workspaces[workspace].floating)
             if (window != workspaces[workspace].focused)
-                xcb_configure_window(c, window, XCB_CONFIG_WINDOW_STACK_MODE, &above);
+                configure_tile(batch, window, XCB_CONFIG_WINDOW_STACK_MODE, above);
         if (std::find(workspaces[workspace].floating.begin(), workspaces[workspace].floating.end(),
                       workspaces[workspace].focused) != workspaces[workspace].floating.end())
-            xcb_configure_window(c, workspaces[workspace].focused, XCB_CONFIG_WINDOW_STACK_MODE, &above);
+            configure_tile(batch, workspaces[workspace].focused, XCB_CONFIG_WINDOW_STACK_MODE, above);
         for (const auto &[window, geometry] : fullscreen) {
             if (owner(window) != static_cast<int>(workspace)) continue;
             const uint32_t values[] = {static_cast<uint32_t>(output.bounds.x), static_cast<uint32_t>(output.bounds.y), static_cast<uint32_t>(output.bounds.width), static_cast<uint32_t>(output.bounds.height), 0, XCB_STACK_MODE_ABOVE};
-            xcb_configure_window(c, window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+            configure_tile(batch, window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT | XCB_CONFIG_WINDOW_BORDER_WIDTH |
                 XCB_CONFIG_WINDOW_STACK_MODE, values);
         }
@@ -920,8 +944,8 @@ int main(int argc, char **argv) {
             if (transient && transient->type == XCB_ATOM_WINDOW && transient->format == 32 &&
                 xcb_get_property_value_length(transient.get()) == 4 &&
                 is_fullscreen(*static_cast<const xcb_window_t *>(xcb_get_property_value(transient.get()))) != fullscreen.end()) {
-                const uint32_t above = XCB_STACK_MODE_ABOVE;
-                xcb_configure_window(c, focused, XCB_CONFIG_WINDOW_STACK_MODE, &above);
+                const uint32_t above[] = {XCB_STACK_MODE_ABOVE};
+                configure_tile(batch, focused, XCB_CONFIG_WINDOW_STACK_MODE, above);
             }
         }
         }
@@ -984,6 +1008,12 @@ int main(int argc, char **argv) {
         if (target && target != window && owner(target) == static_cast<int>(current)) {
             pending_focus.push_back(target);
             focus_sequence = static_cast<uint16_t>(xcb_change_property(c, XCB_PROP_MODE_REPLACE, root, focus_time, XCB_ATOM_WINDOW, 32, 0, nullptr).sequence);
+        }
+        if (!requests.empty()) {
+            set_crossing_events(false);
+            for (const auto &request : requests)
+                xcb_configure_window(c, request.window, request.mask, request.values.data());
+            set_crossing_events(true);
         }
         xcb_flush(c);
     };
@@ -1261,7 +1291,7 @@ int main(int argc, char **argv) {
         auto &ws = workspaces[current];
         if (is_fullscreen(ws.focused) == fullscreen.end() && ws.layout.move(ws.focused, direction)) {
             window_event("move", ws.focused);
-            tile();
+            tile(true);
         }
     };
     auto resize_window = [&](xcb_window_t target, mortar::Direction direction, int pixels) {
@@ -1439,9 +1469,7 @@ int main(int argc, char **argv) {
             if (rule.workspace) desktop = (*rule.workspace + 9) % 10;
             if (rule.floating) floating = *rule.floating;
         }
-        const uint32_t event_mask = XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_PROPERTY_CHANGE |
-                                    XCB_EVENT_MASK_COLOR_MAP_CHANGE;
-        xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &event_mask);
+        xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &managed_events);
         const bool was_iconic = std::find(iconic.begin(), iconic.end(), window) != iconic.end();
         std::erase(iconic, window);
         if (floating) {
@@ -1717,8 +1745,7 @@ int main(int argc, char **argv) {
                     if (ws.focused == window) ws.focused = ws.recent_focus();
                     continue;
                 }
-                const uint32_t mask = XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_COLOR_MAP_CHANGE;
-                xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &mask);
+                xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &managed_events);
                 clients.push_back(window);
                 grab_focus(window);
                 bool attention = hints_urgent(window);
@@ -1738,8 +1765,7 @@ int main(int argc, char **argv) {
         for (auto window : scratch_windows) {
             if (!exists(window)) scratchpad.remove(window);
             else if (std::find(clients.begin(), clients.end(), window) == clients.end()) {
-                const uint32_t mask = XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_COLOR_MAP_CHANGE;
-                xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &mask);
+                xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &managed_events);
                 clients.push_back(window);
                 grab_focus(window);
             }
@@ -1749,8 +1775,7 @@ int main(int argc, char **argv) {
         std::erase_if(fullscreen, [&](const auto &entry) { return !exists(entry.first); });
         std::erase_if(floating_geometry, [&](const auto &entry) { return !exists(entry.first); });
         for (auto window : iconic) {
-            const uint32_t mask = XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_COLOR_MAP_CHANGE;
-            xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &mask);
+            xcb_change_window_attributes(c, window, XCB_CW_EVENT_MASK, &managed_events);
             clients.push_back(window);
         }
     }

@@ -1240,8 +1240,23 @@ int main(int argc, char **argv) {
             if (!tiled(second, 0, 300, 400, 300) || !tiled(third, 400, 300, 400, 300) || !focused_on(third)) return EXIT_FAILURE;
             if (!shortcut(scheme ? 'g' : 'h') || !focused_on(second) || !shortcut(scheme ? 'i' : 'l') || !focused_on(third)) return EXIT_FAILURE;
             if (!shortcut(scheme ? 'p' : 'h', !scheme) ||
-                !tiled(third, 0, 300, 400, 300) || !tiled(second, 400, 300, 400, 300)) return EXIT_FAILURE;
-            if (!shortcut(scheme ? 'g' : 0xff51) || !focused_on(third)) return EXIT_FAILURE;
+                !tiled(third, 0, 300, 400, 300) || !tiled(second, 400, 300, 400, 300) ||
+                !focused_on(third)) return EXIT_FAILURE;
+            auto entering_enabled = [&] {
+                using Attributes = std::unique_ptr<xcb_get_window_attributes_reply_t, decltype(&std::free)>;
+                for (auto id : {second, third}) {
+                    Attributes attrs{xcb_get_window_attributes_reply(c, xcb_get_window_attributes(c, id), nullptr), &std::free};
+                    if (!attrs || !(attrs->all_event_masks & XCB_EVENT_MASK_ENTER_WINDOW)) return false;
+                }
+                return true;
+            };
+            for (int i = 0; i < 250 && !entering_enabled(); ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (!entering_enabled()) return EXIT_FAILURE;
+            xcb_test_fake_input(c, XCB_MOTION_NOTIFY, 0, XCB_CURRENT_TIME, screen->root, 200, 450, 0);
+            xcb_test_fake_input(c, XCB_MOTION_NOTIFY, 0, XCB_CURRENT_TIME, screen->root, 600, 450, 0);
+            xcb_flush(c);
+            if (!focused_on(second) || !shortcut(scheme ? 'g' : 0xff51) || !focused_on(third)) return EXIT_FAILURE;
             if (!shortcut(scheme ? 'u' : 0xff53, false, !scheme) ||
                 !tiled(third, 0, 300, 409, 300) || !tiled(second, 409, 300, 391, 300)) return EXIT_FAILURE;
             if (!shortcut(scheme ? 'y' : 'l', !scheme) ||

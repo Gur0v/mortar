@@ -12,6 +12,7 @@ module X
   extern 'unsigned long XDefaultRootWindow(void *)'
   extern 'unsigned long XCreateSimpleWindow(void *, unsigned long, int, int, unsigned int, unsigned int, unsigned int, unsigned long, unsigned long)'
   extern 'int XSelectInput(void *, unsigned long, long)'
+  extern 'int XQueryPointer(void *, unsigned long, void *, void *, void *, void *, void *, void *, void *)'
   extern 'int XMapWindow(void *, unsigned long)'
   extern 'int XSync(void *, int)'
   extern 'int XPending(void *)'
@@ -68,6 +69,13 @@ def geometry(display, window)
   fields.map { |field| field[0, Fiddle::SIZEOF_INT].unpack1('i!') }
 end
 
+def pointer_position(display, root)
+  windows = Array.new(2) { Fiddle::Pointer.malloc(Fiddle::SIZEOF_LONG) }
+  fields = Array.new(5) { Fiddle::Pointer.malloc(Fiddle::SIZEOF_INT) }
+  raise 'XQueryPointer failed' if X.XQueryPointer(display, root, *windows, *fields) == 0
+  fields.first(2).map { |field| field[0, Fiddle::SIZEOF_INT].unpack1('i!') }
+end
+
 def events(display)
   X.XSync(display, 0)
   result = []
@@ -101,13 +109,9 @@ Dir.mktmpdir('mortar-click-focus-') do |dir|
     display = X.XOpenDisplay(nil)
     raise 'XOpenDisplay failed' if display.null?
     root = X.XDefaultRootWindow(display)
-    windows = 3.times.map do |i|
+    windows = 2.times.map do
       window = X.XCreateSimpleWindow(display, root, 0, 0, 200, 200, 0, 0, 0)
       X.XSelectInput(display, window, (1 << 2) | (1 << 3))
-      if i == 2
-        hints = X.XInternAtom(display, 'WM_HINTS', 0)
-        X.XChangeProperty(display, window, hints, hints, 32, 0, [1, 0].pack('L!*'), 2)
-      end
       X.XMapWindow(display, window)
       X.XSync(display, 0)
       window
@@ -115,7 +119,7 @@ Dir.mktmpdir('mortar-click-focus-') do |dir|
     wm = Process.spawn(File.expand_path(ARGV.fetch(0)), in: File::NULL, out: File::NULL, err: File.join(dir, 'wm.log'))
     wait_for { File.socket?(ENV['MORTARSOCK']) }
     wait_for { windows.all? { |window| geometry(display, window)[2] > 200 } }
-    first, second, nonfocusable = windows
+    first, second = windows.sort_by { |window| geometry(display, window)[0] }
     g = geometry(display, second)
     X.XTestFakeMotionEvent(display, -1, g[0] + g[2] / 2, g[1] + g[3] / 2, 0)
     X.XSync(display, 0)
@@ -126,18 +130,36 @@ Dir.mktmpdir('mortar-click-focus-') do |dir|
     wait_for { focus(display) == first && active_window(display, root) == first }
     super_key = X.XKeysymToKeycode(display, 0xffeb)
     shift = X.XKeysymToKeycode(display, 0xffe1)
-    left = geometry(display, first)[0] > geometry(display, second)[0]
-    [left, !left, left, !left].each do |go_left|
+    stationary_pointer = pointer_position(display, root)
+    [false, true, false, true].each do |go_left|
       keysym = go_left ? 0x68 : 0x6c
       before = geometry(display, first)[0]
       key = X.XKeysymToKeycode(display, keysym)
       [super_key, shift, key].each { |code| X.XTestFakeKeyEvent(display, code, 1, 0) }
       [key, shift, super_key].each { |code| X.XTestFakeKeyEvent(display, code, 0, 0) }
       X.XSync(display, 0)
-      wait_for { geometry(display, first)[0] != before }
+      wait_for { geometry(display, first)[0] != before &&
+        (geometry(display, first)[0] < geometry(display, second)[0]) == go_left }
       sleep 0.1
       raise 'moving a window changed focus' unless focus(display) == first && active_window(display, root) == first
+      raise 'keyboard move displaced the pointer' unless pointer_position(display, root) == stationary_pointer
     end
+    g = geometry(display, second)
+    X.XTestFakeMotionEvent(display, -1, g[0] + g[2] / 2, g[1] + g[3] / 2, 0)
+    X.XSync(display, 0)
+    wait_for { focus(display) == second && active_window(display, root) == second }
+    g = geometry(display, first)
+    X.XTestFakeMotionEvent(display, -1, g[0] + g[2] / 2, g[1] + g[3] / 2, 0)
+    X.XSync(display, 0)
+    wait_for { focus(display) == first && active_window(display, root) == first }
+    nonfocusable = X.XCreateSimpleWindow(display, root, 0, 0, 200, 200, 0, 0, 0)
+    X.XSelectInput(display, nonfocusable, (1 << 2) | (1 << 3))
+    hints = X.XInternAtom(display, 'WM_HINTS', 0)
+    X.XChangeProperty(display, nonfocusable, hints, hints, 32, 0, [1, 0].pack('L!*'), 2)
+    X.XMapWindow(display, nonfocusable)
+    X.XSync(display, 0)
+    windows << nonfocusable
+    wait_for { geometry(display, nonfocusable)[2] > 200 }
     2.times do |round|
       if round == 1
         File.unlink(marker)
