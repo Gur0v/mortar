@@ -95,6 +95,8 @@ Dir.mktmpdir('mortar-click-focus-') do |dir|
     Dir.mkdir(File.join(dir, 'mortar'))
     marker = File.join(dir, 'ready')
     File.write(File.join(dir, 'mortar', 'config.scm'), "(bar-mode 'hide)\n(floating-modifier 8)\n" \
+      "(bind-key '(mod4 shift l) (lambda () (move 'right)))\n" \
+      "(bind-key '(mod4 shift h) (lambda () (move 'left)))\n" \
       "(call-with-output-file #{marker.dump} (lambda (port) (display \"ready\" port)))\n")
     display = X.XOpenDisplay(nil)
     raise 'XOpenDisplay failed' if display.null?
@@ -114,6 +116,28 @@ Dir.mktmpdir('mortar-click-focus-') do |dir|
     wait_for { File.socket?(ENV['MORTARSOCK']) }
     wait_for { windows.all? { |window| geometry(display, window)[2] > 200 } }
     first, second, nonfocusable = windows
+    g = geometry(display, second)
+    X.XTestFakeMotionEvent(display, -1, g[0] + g[2] / 2, g[1] + g[3] / 2, 0)
+    X.XSync(display, 0)
+    wait_for { focus(display) == second }
+    g = geometry(display, first)
+    X.XTestFakeMotionEvent(display, -1, g[0] + g[2] / 2, g[1] + g[3] / 2, 0)
+    X.XSync(display, 0)
+    wait_for { focus(display) == first && active_window(display, root) == first }
+    super_key = X.XKeysymToKeycode(display, 0xffeb)
+    shift = X.XKeysymToKeycode(display, 0xffe1)
+    left = geometry(display, first)[0] > geometry(display, second)[0]
+    [left, !left, left, !left].each do |go_left|
+      keysym = go_left ? 0x68 : 0x6c
+      before = geometry(display, first)[0]
+      key = X.XKeysymToKeycode(display, keysym)
+      [super_key, shift, key].each { |code| X.XTestFakeKeyEvent(display, code, 1, 0) }
+      [key, shift, super_key].each { |code| X.XTestFakeKeyEvent(display, code, 0, 0) }
+      X.XSync(display, 0)
+      wait_for { geometry(display, first)[0] != before }
+      sleep 0.1
+      raise 'moving a window changed focus' unless focus(display) == first && active_window(display, root) == first
+    end
     2.times do |round|
       if round == 1
         File.unlink(marker)
