@@ -813,6 +813,8 @@ int main(int argc, char **argv) {
     };
     std::optional<mortar::Rect> drag_gap_bounds;
     std::vector<std::pair<xcb_window_t, std::vector<uint32_t>>> drag_hints;
+    std::optional<std::vector<mortar::Placement>> drag_pending;
+    std::chrono::steady_clock::time_point drag_deadline;
     auto tile_placements = [&](uint32_t workspace, mortar::Rect gap_bounds, bool cached,
                                const std::vector<mortar::Placement> *previous = nullptr) {
         auto placements = workspaces[workspace].layout.geometry(gap_bounds);
@@ -866,6 +868,7 @@ int main(int argc, char **argv) {
     auto tile = [&] {
         drag_gap_bounds.reset();
         drag_hints.clear();
+        drag_pending.reset();
         if (drag && drag->floating) drag->valid = false;
         for (const auto &output : outputs.outputs()) {
         const auto workspace = output.workspace;
@@ -991,6 +994,7 @@ int main(int argc, char **argv) {
         if (destination >= workspaces.size() || destination == current) return;
         preview.hide();
         if (drag) {
+            drag_pending.reset();
             drag.reset();
             xcb_ungrab_pointer(c, XCB_CURRENT_TIME);
         }
@@ -2133,6 +2137,17 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "mortar: failed to reload keybindings: %s; keeping current configuration\n", error.what());
         }
     };
+    auto flush_drag = [&] {
+        if (!drag_pending) return;
+        if (drag && !drag->floating && drag->button != 1 && drag_gap_bounds &&
+            current == drag->workspace && owner(drag->window) == static_cast<int>(drag->workspace) &&
+            workspaces[drag->workspace].layout.contains(drag->window)) {
+            tile_placements(drag->workspace, *drag_gap_bounds, true, &*drag_pending);
+            xcb_flush(c);
+        }
+        drag_pending.reset();
+        drag_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(16);
+    };
     std::unique_ptr<xcb_generic_event_t, decltype(&std::free)> deferred_event{nullptr, &std::free};
     while (!stopping) {
         if (actions.reload) { actions.reload = false; reload(); }
@@ -2184,7 +2199,12 @@ int main(int argc, char **argv) {
         auto fds = ipc ? ipc->poll_fds() : std::vector<pollfd>{};
         fds.push_back({xcb_get_file_descriptor(c), POLLIN, 0});
         xcb_flush(c);
-        int ready = poll(fds.data(), fds.size(), event ? 0 : 100);
+        int timeout = 100;
+        if (drag_pending) {
+            auto remaining = std::chrono::ceil<std::chrono::milliseconds>(drag_deadline - std::chrono::steady_clock::now()).count();
+            timeout = static_cast<int>(std::clamp<int64_t>(remaining, 0, timeout));
+        }
+        int ready = poll(fds.data(), fds.size(), event ? 0 : timeout);
         if (ready < 0 && errno != EINTR) {
             std::fprintf(stderr, "mortar: poll failed: %s\n", std::strerror(errno));
             std::free(event);
@@ -2194,6 +2214,7 @@ int main(int argc, char **argv) {
         if (ipc && ready >= 0) {
             fds.pop_back();
             if (drag && std::any_of(fds.begin(), fds.end(), [](const auto &fd) { return fd.revents != 0; })) {
+                flush_drag();
                 drag->valid = false;
                 drag_gap_bounds.reset();
             }
@@ -2227,6 +2248,7 @@ int main(int argc, char **argv) {
                 unsetenv("MORTARSOCK");
             }
         }
+        if (drag_pending && std::chrono::steady_clock::now() >= drag_deadline) flush_drag();
         if (!event) { if (ipc_dispatched) publish(); continue; }
         preview.handle_event(event);
         if ((event->response_type & 0x80) == 0 && (event->response_type & 0x7f) == XCB_SELECTION_CLEAR) {
@@ -2430,6 +2452,7 @@ int main(int argc, char **argv) {
             if (owner(drag->window) != static_cast<int>(drag->workspace) || current != drag->workspace ||
                 is_fullscreen(drag->window) != fullscreen.end() || floating != drag->floating ||
                 (!floating && !ws.layout.contains(drag->window))) {
+                drag_pending.reset();
                 preview.hide(); drag.reset();
                 xcb_ungrab_pointer(c, XCB_CURRENT_TIME);
                 break;
@@ -2546,8 +2569,8 @@ int main(int argc, char **argv) {
                 drag->x = motion->root_x;
                 drag->y = motion->root_y;
                 if (horizontal || vertical) {
-                    tile_placements(drag->workspace, *drag_gap_bounds, true, &previous);
-                    xcb_flush(c);
+                    if (!drag_pending) drag_pending = std::move(previous);
+                    if (std::chrono::steady_clock::now() >= drag_deadline) flush_drag();
                 }
                 break;
             }
@@ -2558,6 +2581,7 @@ int main(int argc, char **argv) {
         case XCB_BUTTON_RELEASE: {
             auto *release = reinterpret_cast<xcb_button_release_event_t *>(event);
             if (drag && drag->button == release->detail) {
+                flush_drag();
                 auto dx = int64_t(release->root_x) - drag_start_x, dy = int64_t(release->root_y) - drag_start_y;
                 if (!drag->floating && drag->button == 1 && (drag_threshold || dx * dx + dy * dy > 81)) {
                     auto target = drop_target(release->root_x, release->root_y);
@@ -2639,6 +2663,7 @@ int main(int argc, char **argv) {
         case XCB_PROPERTY_NOTIFY: {
             auto *property = reinterpret_cast<xcb_property_notify_event_t *>(event);
             if (drag && property->atom == XCB_ATOM_WM_NORMAL_HINTS) {
+                flush_drag();
                 drag_gap_bounds.reset();
                 if (property->window == drag->window) drag->valid = false;
             }
@@ -2727,6 +2752,7 @@ int main(int argc, char **argv) {
             if (std::erase(docks, window)) { std::erase(clients, window); tile(); break; }
             int workspace = owner(window);
             if (drag && drag->window == window) {
+                drag_pending.reset();
                 preview.hide(); drag.reset();
                 xcb_ungrab_pointer(c, XCB_CURRENT_TIME);
             }

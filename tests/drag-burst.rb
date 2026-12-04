@@ -22,6 +22,9 @@ module X
   extern 'int XGetGeometry(void *, unsigned long, void *, void *, void *, void *, void *, void *, void *)'
   extern 'int XGetInputFocus(void *, void *, void *)'
   extern 'int XSync(void *, int)'
+  extern 'int XSelectInput(void *, unsigned long, long)'
+  extern 'int XPending(void *)'
+  extern 'int XNextEvent(void *, void *)'
   extern 'unsigned int XKeysymToKeycode(void *, unsigned long)'
   extern 'int XTestFakeKeyEvent(void *, unsigned int, int, unsigned long)'
   extern 'int XTestFakeButtonEvent(void *, unsigned int, int, unsigned long)'
@@ -185,6 +188,30 @@ Dir.mktmpdir('mortar-drag-burst-') do |dir|
         X.XSync(display, 0)
         wait_for { geometry(display, target)[field] == g[field] + offset }
       end
+      if scenario == 'tiled-resize'
+        X.XSelectInput(probe, target, 1 << 17)
+        X.XSync(probe, 1)
+        sleep 0.02
+        X.XTestFakeMotionEvent(display, -1, x + 20, y, 0)
+        X.XSync(display, 0)
+        wait_for { geometry(display, target)[2] == g[2] + 20 }
+        X.XTestFakeMotionEvent(display, -1, x + 40, y, 0)
+        X.XSync(display, 0)
+        wait_for { geometry(display, target)[2] == g[2] + 40 }
+        X.XSync(probe, 1)
+        2000.times { |i| X.XTestFakeMotionEvent(display, -1, x + (i.even? ? 80 : -80), y, 0) }
+        X.XTestFakeMotionEvent(display, -1, x + 37, y, 0)
+        X.XSync(display, 0)
+        wait_for { geometry(display, target)[2] == g[2] + 37 }
+        X.XSync(probe, 0)
+        event = Fiddle::Pointer.malloc(192)
+        configurations = 0
+        while X.XPending(probe) > 0
+          X.XNextEvent(probe, event)
+          configurations += 1 if event[0, Fiddle::SIZEOF_INT].unpack1('i!') == 22
+        end
+        raise "unpaced tiled resize: #{configurations} configure events" unless configurations > 0 && configurations < 200
+      end
       start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       2000.times do |i|
         X.XTestFakeMotionEvent(display, -1, x + (i.even? ? 80 : -80), y, 0)
@@ -212,6 +239,28 @@ Dir.mktmpdir('mortar-drag-burst-') do |dir|
       wait_for { windows.map { |window| geometry(display, window) } == expected }
       completed = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       printf "bar=%s %s burst motions=2001 reversals=1999 submit_ms=%.3f release_to_final_ms=%.3f geometry=%s\n", mode, scenario, (submitted - start) * 1000, (completed - released) * 1000, expected.inspect
+      if scenario == 'tiled-resize'
+        g = geometry(display, target)
+        x = g[0] + g[2] - 30
+        y = g[1] + g[3] / 2
+        X.XTestFakeMotionEvent(display, -1, x, y, 0)
+        X.XTestFakeKeyEvent(display, alt, 1, 0)
+        X.XTestFakeButtonEvent(display, 3, 1, 0)
+        X.XSync(display, 0)
+        wait_for do
+          status = X.XGrabPointer(probe, root, 0, 0, 1, 1, 0, 0, 0)
+          X.XUngrabPointer(probe, 0) if status == 0
+          X.XSync(probe, 0)
+          status == 1
+        end
+        100.times { |i| X.XTestFakeMotionEvent(display, -1, x + (i.even? ? 30 : -30), y, 0) }
+        X.XDestroyWindow(display, target)
+        X.XTestFakeButtonEvent(display, 3, 0, 0)
+        X.XTestFakeKeyEvent(display, alt, 0, 0)
+        X.XSync(display, 0)
+        windows.shift
+        wait_for { geometry(display, windows.first)[2] == 1024 }
+      end
       windows.each { |window| X.XDestroyWindow(display, window) }
       X.XSync(display, 0)
     end
