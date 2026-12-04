@@ -1,4 +1,4 @@
-# Mortar User's Guide
+# User's guide
 
 mortar is an X11 window manager configured in Guile Scheme. It arranges windows in a tree of split containers and workspaces.
 
@@ -16,7 +16,9 @@ mortar is an X11 window manager configured in Guile Scheme. It arranges windows 
 
 ## Getting started
 
-Install a configuration before starting `mortar` in an X11 session. The example configuration uses Alt as its modifier. Alt+Enter runs `x-terminal-emulator`, and Alt+D runs `dmenu_run`; those executables must be available on your path. mortar starts `mortarbar` separately by default.
+[Build and install mortar](development.md#build-and-test), then copy the supplied configuration as described in [Configuration](#configuration). To start it with `startx`, put `exec mortar` in `~/.xinitrc`; alternatively, start it as the window manager from your X11 session. mortar starts `mortarbar` as a separate process by default.
+
+The example configuration uses Alt as its modifier. Alt+Enter runs `x-terminal-emulator`, and Alt+D runs `dmenu_run`. Install those programs or change the commands in your configuration to programs available on your path.
 
 Open windows and use Alt+B or Alt+V to choose a horizontal or vertical split. Use the focus and move shortcuts below to arrange them.
 
@@ -45,6 +47,7 @@ mortar has no built-in keyboard shortcuts. The supplied example configuration pr
 | Alt+digit | Switch workspace |
 | Alt+Shift+digit | Move the focused window to a workspace |
 | Alt+Shift+C | Reload configuration |
+| Alt+Shift+R | Restart mortar |
 
 Digits 1–9 select workspaces 1–9; 0 selects workspace 10. On layouts where digits require Shift, the example's workspace and move bindings may overlap; adapt the bindings to your keyboard layout.
 
@@ -154,7 +157,7 @@ mortar tracks outputs and their visible workspaces. `(focus-output-next)` and `(
 
 mortar exposes a local Unix socket for trusted clients to evaluate Scheme and subscribe to events. IPC evaluation runs synchronously on the window manager thread, so a long-running expression freezes window management. See the [IPC reference](ipc.md) for socket discovery, framing, and requests.
 
-Call `(restart)` from a configured callback or IPC evaluation to restart mortar while preserving window state. After a successful restart, mortar replaces mortarbar with a new process. Existing IPC connections close and must reconnect and resubscribe. If restart preparation or execution fails, the current session continues. A failure after the new process starts may leave the session without a window manager.
+Press Alt+Shift+R with the example configuration, or call `(restart)` from a configured callback or IPC evaluation, to restart mortar while preserving window state. After a successful restart, mortar replaces mortarbar with a new process. Existing IPC connections close and must reconnect and resubscribe. If restart preparation or execution fails, the current session continues. A failure after the new process starts may leave the session without a window manager.
 
 There is no default exit shortcut. Call `(exit)` from a configured callback or IPC evaluation to request graceful shutdown; managed clients are preserved. For example, add `(bind-key '(alt shift e) (lambda () (exit)))` to configuration and reload. This exits without a confirmation prompt.
 

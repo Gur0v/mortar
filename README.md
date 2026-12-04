@@ -4,7 +4,7 @@ mortar is a tiling window manager for X11, written in C++ and configured with Gu
 
 Arrange windows in split containers, organize them across named workspaces and monitors, and customize your session with executable Scheme. mortar includes floating windows, gaps, a scratchpad, and a separate `mortarbar` process.
 
-## Build
+## Build and start
 
 You need a C++23 compiler, Meson, Ninja, pkg-config, Guile 3.0, XCB (including RandR, Render, and XKB), xkbcommon-x11, PCRE2, libjq, PangoCairo, and Fontconfig. To run integration tests, also install Ruby, Xvfb, XCB Composite, XTEST, and XKB utilities and data.
 
@@ -14,7 +14,7 @@ meson compile -C build
 meson test -C build --print-errorlogs
 ```
 
-See [Development](docs/development.md) for details.
+Install with `meson install -C build`, then copy the example configuration and start `mortar` as your window manager in an X11 session. See [Getting started](docs/user-guide.md#getting-started) for the configuration path and launch instructions, and [Development](docs/development.md) for Linux and FreeBSD build details.
 
 ## Configuration
 

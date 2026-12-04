@@ -54,12 +54,13 @@ These lists describe implemented features, not full protocol compliance. Tests c
 
 - Root-edge bars publish partial struts. `_MORTAR_BAR_OUTPUT` reserves output-local space for other bars only in mortar.
 - `_MORTAR_OUTPUT_WORKSPACES` is a private root property, not an EWMH interface. Version 1 uses 32-bit CARDINALs: version and output count, then x, y, width, height, visible workspace, focused flag, and workspace indices for each output, terminated by `0xffffffff`. Coordinates use two's-complement encoding. The list includes the visible and occupied workspaces owned by that output. mortarbar validates this metadata and falls back to the global EWMH desktop list if it is missing, invalid, or does not match the output.
+
 ## XKB
 
 **Supported**
 
 - Use the core XKB keyboard and xkbcommon to resolve keysyms across groups and levels, including Scheme keysym/modifier callbacks. Use the group from each key press.
-- Alt plus a digit switches workspace. Add Shift to move the focused window, or Control when Shift is needed to produce the digit.
+- Configured key bindings can switch workspaces or move windows. The supplied example binds Alt plus a digit and Alt+Shift plus a digit; layouts requiring Shift for digits may need different bindings.
 - Detect Caps, Num, and Scroll lock modifiers, grab their combinations, and reload on map or new-keyboard notifications. Failed grab replacement retains previous grabs.
 
 **Partial**
