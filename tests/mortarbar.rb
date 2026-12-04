@@ -466,10 +466,14 @@ begin
 
   unless multi
     signals_reader, signals_writer = IO.pipe
-    code = 'trap("USR1") { STDERR.puts("stop") }; trap("USR2") { STDERR.puts("continue") }; STDERR.sync = true; STDOUT.write(%Q({"version":1,"stop_signal":#{Signal.list["USR1"]},"cont_signal":#{Signal.list["USR2"]}}\n[[]\n)); STDOUT.flush; loop { sleep 1 }'
+    code = 'trap("USR1") { STDERR.puts("stop") }; trap("USR2") { STDERR.puts("continue") }; STDERR.sync = true; STDERR.puts(Process.pid); sleep 0.5; STDOUT.write(%Q({"version":1,"stop_signal":#{Signal.list["USR1"]},"cont_signal":#{Signal.list["USR2"]}}\n[[]\n)); STDOUT.flush; loop { sleep 1 }'
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
                         '2236962', '16777215', '2643319', '3355443', '--hidden', '--', RbConfig.ruby, '-e', code, err: signals_writer)
     signals_writer.close
+    status_pid = Integer(Timeout.timeout(10) { signals_reader.gets })
+    sleep 0.2
+    state = -> { IO.popen(['ps', '-o', 'stat=', '-p', status_pid.to_s], &:read).strip }
+    abort 'status stopped before header' if state.call.start_with?('T')
     abort 'missing initial stop' unless Timeout.timeout(10) { signals_reader.gets } == "stop\n"
     connection = X11.XOpenDisplay(":#{Integer(display)}")
     root = X11.XDefaultRootWindow(connection)
@@ -562,7 +566,7 @@ begin
     [false, true].each do |disabled|
       status_reader, status_writer = IO.pipe
       header = disabled ? '{"version":1,"stop_signal":0,"cont_signal":0}' : '{"version":1}'
-      code = 'STDERR.puts(Process.pid); STDERR.flush; STDOUT.puts(ARGV[0]); STDOUT.puts("[[]"); STDOUT.flush; loop { sleep 1 }'
+      code = 'STDERR.puts(Process.pid); STDERR.flush; sleep 0.5; STDOUT.puts(ARGV[0]); STDOUT.puts("[[]"); STDOUT.flush; loop { sleep 1 }'
       pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
                           '2236962', '16777215', '2643319', '3355443', '--hidden', '--', RbConfig.ruby, '-e', code, header, err: status_writer)
       status_writer.close
@@ -571,8 +575,16 @@ begin
       key = X11.XKeysymToKeycode(connection, 0xffeb)
       state = -> { IO.popen(['ps', '-o', 'stat=', '-p', status_pid.to_s], &:read).strip }
       if disabled
-        sleep 0.3
+        sleep 0.8
         abort 'zero stop signal stopped status' if state.call.start_with?('T')
+        X11.XTestFakeKeyEvent(connection, key, 1, 0)
+        X11.XSync(connection, 0)
+        sleep 0.2
+        abort 'zero continue signal stopped status' if state.call.start_with?('T')
+        X11.XTestFakeKeyEvent(connection, key, 0, 0)
+        X11.XSync(connection, 0)
+        sleep 0.2
+        abort 'zero stop signal stopped status after reveal' if state.call.start_with?('T')
       else
         Timeout.timeout(10) { sleep 0.02 until state.call.start_with?('T') }
         X11.XTestFakeKeyEvent(connection, key, 1, 0)
@@ -588,6 +600,21 @@ begin
       Timeout.timeout(10) { sleep 0.02 until state.call.empty? || state.call.start_with?('Z') }
       status_reader.close
     end
+  end
+
+  unless multi
+    status_reader, status_writer = IO.pipe
+    code = 'STDERR.puts(Process.pid); STDERR.flush; STDOUT.puts(%q({"version":1})); STDOUT.flush; loop { sleep 1 }'
+    pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
+                        '2236962', '16777215', '2643319', '3355443', '--hidden', '--', RbConfig.ruby, '-e', code, err: status_writer)
+    status_writer.close
+    status_pid = Integer(Timeout.timeout(10) { status_reader.gets })
+    state = -> { IO.popen(['ps', '-o', 'stat=', '-p', status_pid.to_s], &:read).strip }
+    Timeout.timeout(10) { sleep 0.02 until state.call.start_with?('T') }
+    Process.kill('KILL', pid)
+    Process.wait(pid)
+    Timeout.timeout(10) { sleep 0.02 until state.call.empty? || state.call.start_with?('Z') }
+    status_reader.close
   end
 
   if File.file?('/proc/self/stat')
