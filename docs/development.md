@@ -1,17 +1,17 @@
 # Development
 
-mortar builds on Linux and FreeBSD with a C++23 compiler, Meson, Ninja and pkg-config. Build dependencies are XCB, XCB RandR, XCB Render, XCB Shape, XCB XFixes, XCB XKB, xkbcommon-x11, Guile 3.0, PCRE2 (8-bit), jq, PangoCairo and Fontconfig development libraries. Meson looks for `libjq` through pkg-config, then falls back to the `jq` library.
+mortar builds on Linux and FreeBSD with a C++23 compiler, Meson, Ninja and pkg-config. Build dependencies are XCB, XCB Cursor, XCB RandR, XCB Render, XCB Shape, XCB XFixes, XCB XKB, xkbcommon-x11, Guile 3.0, PCRE2 (8-bit), jq, PangoCairo and Fontconfig development libraries. Meson looks for `libjq` through pkg-config, then falls back to the `jq` library.
 
 Tests are enabled by default. They also require XCB Composite and XTest development files, Ruby, Xvfb and XKB data and utilities. On Debian trixie, CI installs these packages:
 
 ```sh
-apt-get install g++ clang meson ninja-build pkg-config guile-3.0-dev libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-composite0-dev libxcb-xkb-dev libxkbcommon-x11-dev libxcb-xtest0-dev libxtst-dev libjq-dev libpango1.0-dev libpcre2-dev ruby xvfb x11-xkb-utils xkb-data
+apt-get install g++ clang meson ninja-build pkg-config guile-3.0-dev libxcb1-dev libxcb-cursor-dev libxcb-randr0-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-composite0-dev libxcb-xkb-dev libxkbcommon-x11-dev libxcb-xtest0-dev libxtst-dev libjq-dev libpango1.0-dev libpcre2-dev ruby xvfb x11-xkb-utils xkb-data
 ```
 
 On FreeBSD, these packages provide the build and test dependencies:
 
 ```sh
-pkg install meson ninja pkgconf libxcb libxkbcommon guile3 pcre2 jq pango fontconfig ruby xorg-vfbserver xkbcomp xkeyboard-config
+pkg install meson ninja pkgconf libxcb xcb-util-cursor libxkbcommon guile3 pcre2 jq pango fontconfig ruby xorg-vfbserver xkbcomp xkeyboard-config
 ```
 
 A C++23-capable compiler is required. The base-system Clang on the checked FreeBSD 15.2 system is version 21; other FreeBSD releases may need a newer compiler.

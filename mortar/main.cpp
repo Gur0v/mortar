@@ -12,6 +12,7 @@
 #include "keyboard.hpp"
 
 #include <xcb/xcb.h>
+#include <xcb/xcb_cursor.h>
 #include <xcb/xcbext.h>
 #include <xcb/randr.h>
 #include <xcb/render.h>
@@ -2397,11 +2398,19 @@ int main(int argc, char **argv) {
             if (!geometry) break;
             if (static_cast<uint32_t>(workspace) != current) switch_workspace(workspace);
             focus(press->child, press->time);
-            auto font = xcb_generate_id(c);
-            auto cursor = xcb_generate_id(c);
-            xcb_open_font(c, font, 6, "cursor");
-            xcb_create_glyph_cursor(c, cursor, font, font, 60, 61, 0, 0, 0, 65535, 65535, 65535);
-            xcb_close_font(c, font);
+            xcb_cursor_context_t *cursor_context = nullptr;
+            xcb_cursor_t cursor = XCB_NONE;
+            if (xcb_cursor_context_new(c, screens.data, &cursor_context) >= 0) {
+                cursor = xcb_cursor_load_cursor(cursor_context, "grabbing");
+                xcb_cursor_context_free(cursor_context);
+            }
+            if (cursor == XCB_NONE) {
+                auto font = xcb_generate_id(c);
+                cursor = xcb_generate_id(c);
+                xcb_open_font(c, font, 6, "cursor");
+                xcb_create_glyph_cursor(c, cursor, font, font, 60, 61, 0, 0, 0, 65535, 65535, 65535);
+                xcb_close_font(c, font);
+            }
             xcb_change_active_pointer_grab(c, cursor, press->time,
                 XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION);
             xcb_free_cursor(c, cursor);
