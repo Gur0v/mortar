@@ -55,9 +55,10 @@ Dir.mktmpdir('mortar-multimonitor-') do |dir|
     ENV['DISPLAY'] = ":#{Integer(number)}"
     ENV['XDG_CONFIG_HOME'] = ENV['HOME'] = ENV['XDG_RUNTIME_DIR'] = dir
     ENV['MORTARSOCK'] = File.join(dir, 'socket')
-    raise 'left monitor setup failed' unless system('xrandr', '--setmonitor', 'LEFT', '800/200x600/150+0+0', 'screen', out: File::NULL)
-    raise 'right monitor setup failed' unless system('xrandr', '--setmonitor', 'RIGHT', '800/200x600/150+800+0', 'none', out: File::NULL)
-    monitors = IO.popen(['xrandr', '--listactivemonitors'], &:read)
+    xrandr = ARGV.fetch(1)
+    raise 'left monitor setup failed' unless system(xrandr, '--setmonitor', 'LEFT', '800/200x600/150+0+0', 'screen', out: File::NULL)
+    raise 'right monitor setup failed' unless system(xrandr, '--setmonitor', 'RIGHT', '800/200x600/150+800+0', 'none', out: File::NULL)
+    monitors = IO.popen([xrandr, '--listactivemonitors'], &:read)
     raise "expected two RandR monitors: #{monitors}" unless monitors.include?('Monitors: 2') && monitors.include?('LEFT') && monitors.include?('RIGHT')
     Dir.mkdir(File.join(dir, 'mortar'))
     File.write(File.join(dir, 'mortar', 'config.scm'), "(bar-mode 'hide)\n(floating-modifier 8)\n(gaps 10 5)\n")

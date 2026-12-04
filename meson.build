@@ -179,9 +179,10 @@ end
   test('ipc-integration', find_program('ruby'), args: [files('tests/ipc-integration.rb'), mortar, client])
   test('restart-integration', find_program('ruby'), args: [files('tests/restart-integration.rb'), mortar])
   test('click-focus', find_program('ruby'), args: [files('tests/click-focus.rb'), mortar])
-  test('multimonitor-resize', find_program('ruby'), args: [files('tests/multimonitor-resize.rb'), mortar])
+  xrandr = find_program('xrandr')
+  test('multimonitor-resize', find_program('ruby'), args: [files('tests/multimonitor-resize.rb'), mortar, xrandr.full_path()])
   test('drag-burst', find_program('ruby'), args: [files('tests/drag-burst.rb'), mortar])
-  test('drag-cross-output', find_program('ruby'), args: [files('tests/drag-cross-output.rb'), mortar])
+  test('drag-cross-output', find_program('ruby'), args: [files('tests/drag-cross-output.rb'), mortar, xrandr.full_path()])
   ewmh_test = executable('test-ewmh', 'tests/ewmh.cpp', dependencies: xcb)
   test('ewmh', find_program('ruby'), args: ['-e', '''
 require 'timeout'
