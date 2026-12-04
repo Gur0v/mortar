@@ -199,6 +199,29 @@ Dir.mktmpdir('mortar-drag-burst-') do |dir|
         X.XSync(display, 0)
         wait_for { geometry(display, target)[2] == g[2] + 40 }
         X.XSync(probe, 1)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        250.times do |i|
+          X.XTestFakeMotionEvent(display, -1, x + (i % 80) - 40, y, 0)
+          X.XSync(display, 0)
+          sleep 0.002
+        end
+        X.XTestFakeMotionEvent(display, -1, x + 37, y, 0)
+        X.XSync(display, 0)
+        wait_for { geometry(display, target)[2] == g[2] + 37 }
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+        X.XSync(probe, 0)
+        event = Fiddle::Pointer.malloc(192)
+        configurations = 0
+        while X.XPending(probe) > 0
+          X.XNextEvent(probe, event)
+          configurations += 1 if event[0, Fiddle::SIZEOF_INT].unpack1('i!') == 22
+        end
+        raise "unexpected sustained resize updates: #{configurations}" unless configurations >= 2 && configurations < 200
+        printf "bar=%s sustained motions=251 elapsed_ms=%.3f configure_events=%d\n", mode, elapsed * 1000, configurations
+        X.XTestFakeMotionEvent(display, -1, x + 40, y, 0)
+        X.XSync(display, 0)
+        wait_for { geometry(display, target)[2] == g[2] + 40 }
+        X.XSync(probe, 1)
         2000.times { |i| X.XTestFakeMotionEvent(display, -1, x + (i.even? ? 80 : -80), y, 0) }
         X.XTestFakeMotionEvent(display, -1, x + 37, y, 0)
         X.XSync(display, 0)

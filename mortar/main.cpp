@@ -2146,7 +2146,7 @@ int main(int argc, char **argv) {
             xcb_flush(c);
         }
         drag_pending.reset();
-        drag_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(16);
+        drag_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
     };
     std::unique_ptr<xcb_generic_event_t, decltype(&std::free)> deferred_event{nullptr, &std::free};
     while (!stopping) {
