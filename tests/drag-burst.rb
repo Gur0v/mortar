@@ -122,8 +122,8 @@ Dir.mktmpdir('mortar-drag-burst-') do |dir|
     raise 'Unexpected mapped dock' if mode == 'hide' && mapped_dock?(display, root)
     alt = X.XKeysymToKeycode(display, 0xffe9)
     raise 'Alt key missing' if alt == 0
-    %w[floating-move floating-resize tiled-resize].each do |scenario|
-      windows = Array.new(scenario == 'tiled-resize' ? 2 : 1) do
+    %w[tiled-move floating-move floating-resize tiled-resize].each do |scenario|
+      windows = Array.new(scenario.start_with?('tiled') ? 2 : 1) do
         window = X.XCreateSimpleWindow(display, root, 100, 100, 300, 250, 0, 0, 0)
         if scenario.start_with?('floating')
           type = X.XInternAtom(display, '_NET_WM_WINDOW_TYPE', 0)
@@ -145,6 +145,25 @@ Dir.mktmpdir('mortar-drag-burst-') do |dir|
       end
       initial = windows.map { |window| geometry(display, window) }
       g = initial.first
+      if scenario == 'tiled-move'
+        x = g[0] + g[2] / 2
+        y = g[1] + g[3] / 2
+        destination = initial.last
+        X.XTestFakeMotionEvent(display, -1, x, y, 0)
+        X.XTestFakeKeyEvent(display, alt, 1, 0)
+        X.XTestFakeButtonEvent(display, 1, 1, 0)
+        X.XTestFakeMotionEvent(display, -1, destination[0] + destination[2] / 2, destination[1] + destination[3] / 2, 0)
+        X.XSync(display, 0)
+        sleep 0.05
+        raise 'tiled move changed layout before release' unless windows.map { |window| geometry(display, window) } == initial
+        X.XTestFakeButtonEvent(display, 1, 0, 0)
+        X.XTestFakeKeyEvent(display, alt, 0, 0)
+        X.XSync(display, 0)
+        wait_for { windows.map { |window| geometry(display, window) } == initial.reverse }
+        windows.each { |window| X.XDestroyWindow(display, window) }
+        X.XSync(display, 0)
+        next
+      end
       x = scenario == 'tiled-resize' ? g[0] + g[2] - 30 : g[0] + g[2] * 3 / 4
       y = g[1] + g[3] * 3 / 4
       button = scenario == 'floating-move' ? 1 : 3

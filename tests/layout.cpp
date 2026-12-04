@@ -15,6 +15,18 @@ void check(bool value) {
 }
 
 int main() {
+    {
+        auto layout = Layout::split(Split::horizontal, {Layout::leaf(1), Layout::leaf(2), Layout::leaf(3)});
+        check(!layout.drop(1, 1, std::nullopt));
+        check(!layout.drop(1, 4, std::nullopt));
+        check(layout.drop(1, 3, std::nullopt));
+        check(layout.geometry({0, 0, 300, 100}) == (std::vector<Placement>{{3, {0, 0, 100, 100}}, {2, {100, 0, 100, 100}}, {1, {200, 0, 100, 100}}}));
+        check(layout.drop(1, 2, mortar::Direction::up));
+        check(layout.geometry({0, 0, 300, 100}) == (std::vector<Placement>{{3, {0, 0, 150, 100}}, {1, {150, 0, 150, 50}}, {2, {150, 50, 150, 50}}}));
+        check(layout.drop(3, 2, mortar::Direction::right));
+        check(layout.contains(1) && layout.contains(2) && layout.contains(3));
+        check(Layout::restore(layout.snapshot()).snapshot() == layout.snapshot());
+    }
     auto one = Layout::leaf(1);
     check(one.geometry({-3, 4, 5, 7}) == std::vector<Placement>{{1, {-3, 4, 5, 7}}});
     check(!one.insert(Layout::leaf(2)));

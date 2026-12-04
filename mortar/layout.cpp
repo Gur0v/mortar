@@ -346,6 +346,67 @@ bool Layout::remove(std::uint32_t window) {
     return false;
 }
 
+bool Layout::replace(std::uint32_t window, std::uint32_t replacement) {
+    if (!replacement || contains(replacement)) return false;
+    auto replace_leaf = [&](auto &&self, Layout &node) -> bool {
+        if (node.leaf_) {
+            if (node.window_ != window) return false;
+            node.window_ = replacement;
+            return true;
+        }
+        for (auto &child : node.children_) if (self(self, child)) return true;
+        return false;
+    };
+    if (!replace_leaf(replace_leaf, *this)) return false;
+    selected_path_.reset();
+    return true;
+}
+
+bool Layout::drop(std::uint32_t window, std::uint32_t target, std::optional<Direction> edge) {
+    if (window == target || !contains(window) || !contains(target)) return false;
+    auto find_leaf = [&](auto &&self, Layout &node, std::uint32_t id) -> Layout * {
+        if (node.leaf_) return node.window_ == id ? &node : nullptr;
+        for (auto &child : node.children_) if (auto *found = self(self, child, id)) return found;
+        return nullptr;
+    };
+    if (!edge) {
+        std::swap(find_leaf(find_leaf, *this, window)->window_, find_leaf(find_leaf, *this, target)->window_);
+        selected_path_.reset();
+        focus(window);
+        return true;
+    }
+    if (*edge != Direction::left && *edge != Direction::right && *edge != Direction::up && *edge != Direction::down) return false;
+    remove(window);
+    auto axis = *edge == Direction::left || *edge == Direction::right ? Split::horizontal : Split::vertical;
+    bool before = *edge == Direction::left || *edge == Direction::up;
+    auto insert = [&](auto &&self, Layout &node) -> bool {
+        for (std::size_t i = 0; i < node.children_.size(); ++i) {
+            auto &child = node.children_[i];
+            if (child.leaf_ && child.window_ == target) {
+                if (node.direction_ != axis) {
+                    auto old = std::move(child);
+                    child = Layout::split(axis, before ? std::vector<Layout>{Layout::leaf(window), std::move(old)} :
+                                                       std::vector<Layout>{std::move(old), Layout::leaf(window)});
+                } else {
+                    auto index = i + (before ? 0 : 1);
+                    auto weight = node.weights_[i] / 2;
+                    node.weights_[i] = weight;
+                    node.children_.insert(node.children_.begin() + index, Layout::leaf(window));
+                    node.weights_.insert(node.weights_.begin() + index, weight);
+                    for (auto &entry : node.focus_order_) if (entry >= index) ++entry;
+                    node.focus_order_.push_back(index);
+                }
+                return true;
+            }
+            if (!child.leaf_ && self(self, child)) return true;
+        }
+        return false;
+    };
+    if (!insert(insert, *this)) return false;
+    focus(window);
+    return true;
+}
+
 bool Layout::move(std::uint32_t window, Direction direction) {
     if (direction != Direction::left && direction != Direction::right &&
         direction != Direction::up && direction != Direction::down) return false;

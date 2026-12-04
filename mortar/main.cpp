@@ -3,6 +3,7 @@
 #include "gaps.hpp"
 #include "ipc.hpp"
 #include "randr.hpp"
+#include "preview.hpp"
 #include "restart.hpp"
 #include "scratchpad.hpp"
 #include "size-hints.hpp"
@@ -367,6 +368,9 @@ int main(int argc, char **argv) {
         bool valid;
     };
     std::optional<PointerDrag> drag;
+    mortar::PreviewOverlay preview(c, screens.data);
+    int drag_start_x = 0, drag_start_y = 0;
+    bool drag_threshold = false;
     std::vector<std::pair<uint8_t, uint16_t>> mouse_grabs;
     auto grab_mouse = [&](std::optional<uint16_t> configured) {
         std::vector<std::pair<uint8_t, uint16_t>> next, added;
@@ -984,6 +988,11 @@ int main(int argc, char **argv) {
     std::function<void(uint32_t)> settle_workspace = [](uint32_t) {};
     auto switch_workspace = [&](uint32_t destination, mortar::Outputs *prepared = nullptr) {
         if (destination >= workspaces.size() || destination == current) return;
+        preview.hide();
+        if (drag) {
+            drag.reset();
+            xcb_ungrab_pointer(c, XCB_CURRENT_TIME);
+        }
         auto old_outputs = outputs.outputs();
         if (prepared) {
             outputs = std::move(*prepared);
@@ -1102,6 +1111,60 @@ int main(int argc, char **argv) {
             set_desktop(window, to);
             xcb_flush(c);
         }
+    };
+    struct DropTarget {
+        uint32_t workspace;
+        xcb_window_t window;
+        std::optional<mortar::Direction> edge;
+        mortar::Rect preview;
+    };
+    auto drop_target = [&](int x, int y) -> std::optional<DropTarget> {
+        if (!drag || drag->floating || drag->button != 1 ||
+            owner(drag->window) != static_cast<int>(drag->workspace) || current != drag->workspace ||
+            !visible(drag->workspace) || !workspaces[drag->workspace].layout.contains(drag->window) ||
+            is_fullscreen(drag->window) != fullscreen.end()) return std::nullopt;
+        auto output = std::find_if(outputs.outputs().begin(), outputs.outputs().end(), [&](const auto &item) {
+            return x >= item.bounds.x && y >= item.bounds.y &&
+                x < item.bounds.x + item.bounds.width && y < item.bounds.y + item.bounds.height;
+        });
+        if (output == outputs.outputs().end()) return std::nullopt;
+        auto workspace = output->workspace;
+        if (std::any_of(fullscreen.begin(), fullscreen.end(), [&](const auto &entry) {
+            return owner(entry.first) == static_cast<int>(workspace);
+        })) return std::nullopt;
+        for (auto window : workspaces[workspace].floating) {
+            std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry{
+                xcb_get_geometry_reply(c, xcb_get_geometry(c, window), nullptr), &std::free};
+            if (!geometry) return std::nullopt;
+            if (x >= geometry->x && y >= geometry->y && x < geometry->x + geometry->width + 2 * geometry->border_width &&
+                y < geometry->y + geometry->height + 2 * geometry->border_width) return std::nullopt;
+        }
+        auto area = mortar::outer_gap(usable(output->bounds), config.gaps().outer);
+        auto placements = workspaces[workspace].layout.geometry(area);
+        if (placements.empty() && workspace != drag->workspace)
+            return DropTarget{workspace, XCB_NONE, std::nullopt, area};
+        for (auto placement : placements) {
+            auto rect = mortar::inner_gap(placement.bounds, area, config.gaps().inner);
+            if (x < rect.x || y < rect.y || x >= rect.x + rect.width || y >= rect.y + rect.height) continue;
+            if (placement.window == drag->window) return std::nullopt;
+            int thickness = std::min(rect.width, rect.height) * 3 / 10;
+            int distances[] = {y - rect.y, x - rect.x, rect.x + rect.width - x, rect.y + rect.height - y};
+            auto nearest = std::min_element(std::begin(distances), std::end(distances));
+            std::optional<mortar::Direction> edge;
+            if (*nearest <= thickness) {
+                switch (nearest - distances) {
+                case 0: edge = mortar::Direction::up; rect.height = thickness; break;
+                case 1: edge = mortar::Direction::left; rect.width = thickness; break;
+                case 2: edge = mortar::Direction::right; rect.x += rect.width - thickness; rect.width = thickness; break;
+                default: edge = mortar::Direction::down; rect.y += rect.height - thickness; rect.height = thickness; break;
+                }
+            } else {
+                rect.x += thickness; rect.y += thickness;
+                rect.width -= 2 * thickness; rect.height -= 2 * thickness;
+            }
+            return DropTarget{workspace, placement.window, edge, rect};
+        }
+        return std::nullopt;
     };
     actions.workspace_navigation = [&](mortar::Config::WorkspaceNavigation action) {
         using Navigation = mortar::Config::WorkspaceNavigation;
@@ -1932,6 +1995,8 @@ int main(int argc, char **argv) {
     };
 
     auto restart = [&] {
+        preview.hide();
+        xcb_flush(c);
         int fd = -1, ipc_fd = -1, xflags = -1;
 #ifdef __FreeBSD__
         std::string ipc_path;
@@ -2162,6 +2227,7 @@ int main(int argc, char **argv) {
             }
         }
         if (!event) { if (ipc_dispatched) publish(); continue; }
+        preview.handle_event(event);
         if ((event->response_type & 0x80) == 0 && (event->response_type & 0x7f) == XCB_SELECTION_CLEAR) {
             auto *clear = reinterpret_cast<xcb_selection_clear_event_t *>(event);
             if (clear->owner == selection.window && clear->selection == selection.atom) {
@@ -2325,13 +2391,14 @@ int main(int argc, char **argv) {
             if (workspace < 0 || !visible(workspace) || is_fullscreen(press->child) != fullscreen.end()) break;
             auto &ws = workspaces[workspace];
             bool floating = std::find(ws.floating.begin(), ws.floating.end(), press->child) != ws.floating.end();
-            if ((!floating && !ws.layout.contains(press->child)) || (press->detail == 1 && !floating)) break;
+            if (!floating && !ws.layout.contains(press->child)) break;
             std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry{
                 xcb_get_geometry_reply(c, xcb_get_geometry(c, press->child), nullptr), &std::free};
             if (!geometry) break;
             if (static_cast<uint32_t>(workspace) != current) switch_workspace(workspace);
             focus(press->child, press->time);
             drag_gap_bounds.reset();
+            drag_start_x = press->root_x; drag_start_y = press->root_y; drag_threshold = false;
             drag = PointerDrag{press->child, static_cast<uint32_t>(workspace), press->root_x, press->root_y,
                 press->root_x <= geometry->x + geometry->width / 2,
                 press->root_y <= geometry->y + geometry->height / 2, floating, press->detail,
@@ -2346,7 +2413,7 @@ int main(int argc, char **argv) {
             if (owner(drag->window) != static_cast<int>(drag->workspace) || current != drag->workspace ||
                 is_fullscreen(drag->window) != fullscreen.end() || floating != drag->floating ||
                 (!floating && !ws.layout.contains(drag->window))) {
-                drag.reset();
+                preview.hide(); drag.reset();
                 xcb_ungrab_pointer(c, XCB_CURRENT_TIME);
                 break;
             }
@@ -2356,7 +2423,7 @@ int main(int argc, char **argv) {
                 if (!drag->valid) {
                     std::unique_ptr<xcb_get_geometry_reply_t, decltype(&std::free)> geometry{
                         xcb_get_geometry_reply(c, xcb_get_geometry(c, drag->window), nullptr), &std::free};
-                    if (!geometry) { drag.reset(); xcb_ungrab_pointer(c, XCB_CURRENT_TIME); break; }
+                    if (!geometry) { preview.hide(); drag.reset(); xcb_ungrab_pointer(c, XCB_CURRENT_TIME); break; }
                     drag->gx = geometry->x; drag->gy = geometry->y;
                     drag->width = geometry->width; drag->height = geometry->height;
                     drag->anchor_x = drag->x; drag->anchor_y = drag->y;
@@ -2440,6 +2507,15 @@ int main(int argc, char **argv) {
                     break;
                 }
             } else {
+                if (drag->button == 1) {
+                    auto dx = int64_t(motion->root_x) - drag_start_x, dy = int64_t(motion->root_y) - drag_start_y;
+                    drag_threshold = drag_threshold || dx * dx + dy * dy > 81;
+                    auto target = drag_threshold ? drop_target(motion->root_x, motion->root_y) : std::nullopt;
+                    if (target) preview.show(target->preview); else preview.hide();
+                    drag->x = motion->root_x;
+                    drag->y = motion->root_y;
+                    break;
+                }
                 auto &layout = workspaces[drag->workspace].layout;
                 if (!drag_gap_bounds) {
                     drag_hints.clear();
@@ -2464,7 +2540,60 @@ int main(int argc, char **argv) {
         }
         case XCB_BUTTON_RELEASE: {
             auto *release = reinterpret_cast<xcb_button_release_event_t *>(event);
-            if (drag && drag->button == release->detail) drag.reset();
+            if (drag && drag->button == release->detail) {
+                auto dx = int64_t(release->root_x) - drag_start_x, dy = int64_t(release->root_y) - drag_start_y;
+                if (!drag->floating && drag->button == 1 && (drag_threshold || dx * dx + dy * dy > 81)) {
+                    auto target = drop_target(release->root_x, release->root_y);
+                    if (target) {
+                        auto window = drag->window;
+                        if (target->workspace != drag->workspace) {
+                            auto from = drag->workspace, to = target->workspace;
+                            if (target->window && !target->edge) {
+                                auto other = target->window;
+                                auto &source = workspaces[from];
+                                auto &destination = workspaces[to];
+                                auto source_layout = source.layout, destination_layout = destination.layout;
+                                if (source_layout.replace(window, other) && destination_layout.replace(other, window)) {
+                                    source.layout = std::move(source_layout);
+                                    destination.layout = std::move(destination_layout);
+                                    std::replace(source.windows.begin(), source.windows.end(), window, other);
+                                    std::replace(destination.windows.begin(), destination.windows.end(), other, window);
+                                    std::erase(source.focus_history, window);
+                                    std::erase(destination.focus_history, other);
+                                    if (source.focused == window) source.focused = source.recent_focus();
+                                    if (destination.focused == other) destination.focused = window;
+                                    auto from_bounds = workspace_bounds(from), to_bounds = workspace_bounds(to);
+                                    if (from_bounds && to_bounds) {
+                                        migrate_window(window, *from_bounds, *to_bounds, false);
+                                        migrate_window(other, *to_bounds, *from_bounds, false);
+                                    }
+                                    set_desktop(window, to); set_desktop(other, from);
+                                    window_event("move", window); window_event("move", other);
+                                    tile();
+                                    switch_workspace(to);
+                                    std::fill(pending_focus.begin(), pending_focus.end(), XCB_NONE);
+                                    pending_focus.push_back(window);
+                                    focus_sequence = static_cast<uint16_t>(xcb_change_property(c, XCB_PROP_MODE_REPLACE, root, focus_time, XCB_ATOM_WINDOW, 32, 0, nullptr).sequence);
+                                }
+                            } else {
+                                move_window(window, to);
+                                if (owner(window) == static_cast<int>(to)) {
+                                    if (target->window) workspaces[to].layout.drop(window, target->window, target->edge);
+                                    tile();
+                                    switch_workspace(to);
+                                    std::fill(pending_focus.begin(), pending_focus.end(), XCB_NONE);
+                                    pending_focus.push_back(window);
+                                    focus_sequence = static_cast<uint16_t>(xcb_change_property(c, XCB_PROP_MODE_REPLACE, root, focus_time, XCB_ATOM_WINDOW, 32, 0, nullptr).sequence);
+                                }
+                            }
+                        } else if (workspaces[target->workspace].layout.drop(window, target->window, target->edge)) {
+                            tile();
+                            focus(window, release->time);
+                        }
+                    }
+                }
+                preview.hide(); drag.reset();
+            }
             break;
         }
         case XCB_COLORMAP_NOTIFY: {
@@ -2581,7 +2710,7 @@ int main(int argc, char **argv) {
             if (std::erase(docks, window)) { std::erase(clients, window); tile(); break; }
             int workspace = owner(window);
             if (drag && drag->window == window) {
-                drag.reset();
+                preview.hide(); drag.reset();
                 xcb_ungrab_pointer(c, XCB_CURRENT_TIME);
             }
             bool scratch_removed = scratchpad.remove(window);
@@ -2676,7 +2805,7 @@ int main(int argc, char **argv) {
             auto *notify = reinterpret_cast<xcb_configure_notify_event_t *>(event);
             return std::find(docks.begin(), docks.end(), notify->window) != docks.end();
         }();
-        if (ipc_dispatched || dock_property || type == XCB_KEY_PRESS || type == XCB_BUTTON_PRESS || type == XCB_ENTER_NOTIFY ||
+        if (ipc_dispatched || dock_property || type == XCB_KEY_PRESS || type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE || type == XCB_ENTER_NOTIFY ||
             type == XCB_MAP_REQUEST || type == XCB_UNMAP_NOTIFY || type == XCB_DESTROY_NOTIFY ||
             type == XCB_CLIENT_MESSAGE || type == XCB_CONFIGURE_REQUEST || type == XCB_CONFIGURE_NOTIFY ||
             (type == XCB_PROPERTY_NOTIFY && (reinterpret_cast<xcb_property_notify_event_t *>(event)->atom == focus_time || reinterpret_cast<xcb_property_notify_event_t *>(event)->atom == XCB_ATOM_WM_HINTS)) ||
