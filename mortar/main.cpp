@@ -1883,8 +1883,8 @@ int main(int argc, char **argv) {
                     set_desktop(window, current);
                     auto area = bounds();
                     auto rect = result->entry.geometry.value_or(mortar::Rect{area.x + area.width / 4, area.y + area.height / 4, std::max(1, area.width / 2), std::max(1, area.height / 2)});
-                    const uint32_t values[] = {static_cast<uint32_t>(rect.x), static_cast<uint32_t>(rect.y), static_cast<uint32_t>(rect.width), static_cast<uint32_t>(rect.height), 0};
-                    xcb_configure_window(c, window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT | XCB_CONFIG_WINDOW_BORDER_WIDTH, values);
+                    const uint32_t values[] = {static_cast<uint32_t>(rect.x), static_cast<uint32_t>(rect.y), static_cast<uint32_t>(rect.width), static_cast<uint32_t>(rect.height)};
+                    xcb_configure_window(c, window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, values);
                     xcb_map_window(c, window);
                 }
                 std::fill(pending_focus.begin(), pending_focus.end(), XCB_NONE);

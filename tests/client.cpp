@@ -197,7 +197,7 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "argb-border: focused border pixel is not opaque #123456\n");
         return EXIT_FAILURE;
     }
-    if (argc == 2 && (std::strcmp(argv[1], "borders") == 0 || std::strcmp(argv[1], "parent-borders") == 0)) {
+    if (argc == 2 && (std::strcmp(argv[1], "borders") == 0 || std::strcmp(argv[1], "parent-borders") == 0 || std::strcmp(argv[1], "scratchpad-borders") == 0)) {
         bool rgb_visual = false;
         for (auto depths = xcb_screen_allowed_depths_iterator(screen); depths.rem; xcb_depth_next(&depths)) {
             if (depths.data->depth != 24) continue;
@@ -258,7 +258,7 @@ int main(int argc, char **argv) {
             const uint32_t value = uint32_t(data[0]) | (uint32_t(data[1]) << 8) | (uint32_t(data[2]) << 16);
             return value == expected;
         };
-        if (parent_borders) {
+        if (parent_borders || std::strcmp(argv[1], "scratchpad-borders") == 0) {
             auto setup = xcb_get_setup(c);
             auto count = static_cast<uint8_t>(setup->max_keycode - setup->min_keycode + 1);
             std::unique_ptr<xcb_get_keyboard_mapping_reply_t, decltype(&std::free)> mapping{
@@ -281,6 +281,30 @@ int main(int argc, char **argv) {
                 xcb_test_fake_input(c, XCB_KEY_RELEASE, alt, XCB_CURRENT_TIME, screen->root, 0, 0, 0);
                 xcb_flush(c);
             };
+            if (!parent_borders) {
+                auto minus = key('-'), shift = key(0xffe1);
+                if (!minus || !shift) return EXIT_FAILURE;
+                xcb_test_fake_input(c, XCB_KEY_PRESS, alt, XCB_CURRENT_TIME, screen->root, 0, 0, 0);
+                xcb_test_fake_input(c, XCB_KEY_PRESS, shift, XCB_CURRENT_TIME, screen->root, 0, 0, 0);
+                xcb_test_fake_input(c, XCB_KEY_PRESS, minus, XCB_CURRENT_TIME, screen->root, 0, 0, 0);
+                xcb_test_fake_input(c, XCB_KEY_RELEASE, minus, XCB_CURRENT_TIME, screen->root, 0, 0, 0);
+                xcb_test_fake_input(c, XCB_KEY_RELEASE, shift, XCB_CURRENT_TIME, screen->root, 0, 0, 0);
+                xcb_test_fake_input(c, XCB_KEY_RELEASE, alt, XCB_CURRENT_TIME, screen->root, 0, 0, 0);
+                xcb_flush(c);
+                auto mapped = [&](uint8_t state) {
+                    std::unique_ptr<xcb_get_window_attributes_reply_t, decltype(&std::free)> reply{
+                        xcb_get_window_attributes_reply(c, xcb_get_window_attributes(c, second), nullptr), &std::free};
+                    return reply && reply->map_state == state;
+                };
+                if (!wait([&] { return mapped(XCB_MAP_STATE_UNMAPPED); })) return EXIT_FAILURE;
+                shortcut(minus);
+                if (!wait([&] { return mapped(XCB_MAP_STATE_VIEWABLE) && border(second, 3) && pixel(350, 250, 0x123456); })) return EXIT_FAILURE;
+                shortcut(minus);
+                if (!wait([&] { return mapped(XCB_MAP_STATE_UNMAPPED); })) return EXIT_FAILURE;
+                shortcut(minus);
+                if (!wait([&] { return mapped(XCB_MAP_STATE_VIEWABLE) && border(second, 3) && pixel(350, 250, 0x123456); })) return EXIT_FAILURE;
+                return EXIT_SUCCESS;
+            }
             if (!wait([&] { return pixel(0, 100, 0x654321) && pixel(400, 100, 0x123456); })) return EXIT_FAILURE;
             shortcut(a);
             if (!wait([&] { return pixel(0, 100, 0x123456) && pixel(400, 100, 0x123456); })) return EXIT_FAILURE;

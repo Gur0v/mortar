@@ -258,6 +258,7 @@ Dir.mktmpdir('mortar-test-') do |dir|
     abort 'Border checks failed' unless system(env, ARGV.fetch(1), 'borders')
     abort 'Parent border and split checks failed' unless system(env, ARGV.fetch(1), 'parent-borders')
     abort 'ARGB border check failed' unless system(env, ARGV.fetch(1), 'argb-border')
+    abort 'Scratchpad border check failed' unless system(env, ARGV.fetch(1), 'scratchpad-borders')
     Process.kill('TERM', wm)
     _, status = Timeout.timeout(10) { Process.wait2(wm) }
     wm = nil
