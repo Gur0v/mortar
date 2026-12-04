@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
         auto atom = [&](const char *name) {
             auto cookie = xcb_intern_atom(c, false, std::strlen(name), name);
             std::unique_ptr<xcb_intern_atom_reply_t, decltype(&std::free)> reply{xcb_intern_atom_reply(c, cookie, nullptr), &std::free};
-            return reply ? reply->atom : XCB_ATOM_NONE;
+            return reply ? reply->atom : xcb_atom_t{XCB_ATOM_NONE};
         };
         auto desktop = atom("_NET_WM_DESKTOP"), metadata = atom("_MORTAR_OUTPUT_WORKSPACES");
         auto window = xcb_generate_id(c);
