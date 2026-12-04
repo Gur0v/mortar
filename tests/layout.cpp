@@ -242,6 +242,24 @@ int main() {
     check(live.geometry({0, 0, 100, 100}) ==
           (std::vector<Placement>{{10, {0, 0, 100, 25}}, {13, {0, 25, 100, 25}},
                                   {11, {0, 50, 100, 50}}}));
+    for (auto axis : {Split::horizontal, Split::vertical}) {
+        for (auto window : {201u, 202u}) {
+            auto divider = Layout::split(axis, {Layout::leaf(201), Layout::leaf(202)});
+            const auto negative = axis == Split::horizontal ? Direction::left : Direction::up;
+            const auto positive = axis == Split::horizontal ? Direction::right : Direction::down;
+            check(divider.move_divider(window, negative, 20, {0, 0, 100, 100}));
+            auto placements = divider.geometry({0, 0, 100, 100});
+            check((axis == Split::horizontal ? placements[0].bounds.width : placements[0].bounds.height) == 30);
+            check(divider.move_divider(window, positive, 20, {0, 0, 100, 100}));
+            placements = divider.geometry({0, 0, 100, 100});
+            check((axis == Split::horizontal ? placements[0].bounds.width : placements[0].bounds.height) == 50);
+        }
+    }
+    auto nearest = Layout::split(Split::horizontal, {Layout::leaf(220),
+        Layout::split(Split::horizontal, {Layout::leaf(221), Layout::leaf(222)})});
+    check(nearest.move_divider(221, Direction::left, 10, {0, 0, 100, 100}));
+    check(nearest.geometry({0, 0, 100, 100}) ==
+          (std::vector<Placement>{{220, {0, 0, 50, 100}}, {221, {50, 0, 15, 100}}, {222, {65, 0, 35, 100}}}));
     auto focused_resize = Layout::split(Split::horizontal, {Layout::leaf(201), Layout::leaf(202)});
     check(focused_resize.resize_focused(202, Direction::right, 20, {0, 0, 100, 100}));
     check(focused_resize.geometry({0, 0, 100, 100}) ==

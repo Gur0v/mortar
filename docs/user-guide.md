@@ -57,7 +57,7 @@ Use workspace shortcuts to switch workspaces or move the focused window. When sw
 
 New floating windows are centered on their output's usable area. Existing windows keep their positions when mortar starts or restarts.
 
-Hold Alt and drag a floating window with the left mouse button to move it. Alt+right-drag resizes a floating or tiled window from the clicked corner. In the example configuration, Control+Super+Right and Left grow and shrink the focused tile's width; Down and Up grow and shrink its height, in 20-pixel steps. Tiled resizing requires a neighboring split boundary. Near limits, large nested splits can stop short when the resize search reaches its work limit. The mouse modifier is configurable.
+Hold Alt and drag a floating window with the left mouse button to move it. Alt+right-drag resizes a floating or tiled window from the clicked corner. In the example configuration, Control+Super+arrow moves the nearest divider along that axis in the arrow's direction, in 60-pixel steps. Tiled resizing requires a neighboring split boundary. Near limits, large nested splits can stop short when the resize search reaches its work limit. The mouse modifier is configurable.
 
 ## The tree
 
@@ -112,6 +112,7 @@ Actions below run in callbacks or IPC, not during configuration loading. `spawn`
 (move 'right)
 (resize 'right 10)               ; negative pixels shrink
 (resize-focused 'right 20)       ; tiled only; falls back to the opposite edge
+(move-divider 'left 60)
 (focus-parent)                   ; also focus-child, focus-sibling-next,
                                  ; focus-sibling-previous, focus-mode-toggle
 (floating-toggle)                ; optional X11 window ID

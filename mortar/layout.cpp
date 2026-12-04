@@ -630,6 +630,42 @@ bool Layout::resize_impl(std::uint32_t window, Direction direction, int pixels, 
     return resize_in(resize_in, *this, bounds);
 }
 
+bool Layout::move_divider(std::uint32_t window, Direction direction, int pixels, Rect bounds) {
+    if (pixels <= 0 || (direction != Direction::left && direction != Direction::right &&
+                        direction != Direction::up && direction != Direction::down)) return false;
+    const auto opposite = direction == Direction::left ? Direction::right :
+                          direction == Direction::right ? Direction::left :
+                          direction == Direction::up ? Direction::down : Direction::up;
+    auto selection = std::move(selected_path_);
+    selected_path_.reset();
+    try {
+        const auto path = window_path(window);
+        const bool previous = direction == Direction::left || direction == Direction::up;
+        const auto axis = direction == Direction::left || direction == Direction::right ? Split::horizontal : Split::vertical;
+        std::vector<Layout *> nodes;
+        Layout *node = this;
+        if (path) for (auto index : *path) {
+            nodes.push_back(node);
+            node = &node->children_[index];
+        }
+        bool changed = false;
+        for (std::size_t depth = nodes.size(); depth > 0; --depth) {
+            node = nodes[depth - 1];
+            if (node->direction_ != axis || node->children_.size() < 2) continue;
+            const auto index = (*path)[depth - 1];
+            const bool use_direction = previous ? index > 0 : index + 1 < node->children_.size();
+            changed = resize_impl(window, use_direction ? direction : opposite, use_direction ? pixels : -pixels,
+                                  bounds, true, false, depth);
+            break;
+        }
+        selected_path_ = std::move(selection);
+        return changed;
+    } catch (...) {
+        selected_path_ = std::move(selection);
+        throw;
+    }
+}
+
 bool Layout::resize_focused(std::uint32_t window, Direction direction, int pixels, Rect bounds) {
     if (direction != Direction::left && direction != Direction::right &&
         direction != Direction::up && direction != Direction::down) return false;

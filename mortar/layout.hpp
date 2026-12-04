@@ -60,6 +60,7 @@ public:
     bool resize(std::uint32_t window, Direction direction, int pixels, Rect bounds, bool clamp = false);
 
     bool resize_focused(std::uint32_t window, Direction direction, int pixels, Rect bounds);
+    bool move_divider(std::uint32_t window, Direction direction, int pixels, Rect bounds);
     bool contains(std::uint32_t window) const;
     std::vector<Placement> geometry(Rect bounds) const;
 

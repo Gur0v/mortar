@@ -47,8 +47,8 @@
 (for-each
  (lambda (entry)
    (bind-key (list 'control 'mod4 (car entry))
-             (lambda () (resize-focused (cadr entry) (caddr entry)))))
- '((Left right -20) (Right right 20) (Up down -20) (Down down 20)))
+             (lambda () (move-divider (cdr entry) 60))))
+ '((Left . left) (Right . right) (Up . up) (Down . down)))
 
 ;; Windows and session.
 (bind-key '(alt shift q) close)

@@ -306,6 +306,19 @@ struct ConfigRuntime {
         return SCM_UNSPECIFIED;
     }
 
+    static SCM move_divider_action(SCM value, SCM amount) {
+        require_action("move-divider");
+        auto dir = direction(value, "move-divider");
+        if (!scm_is_signed_integer(amount, 1, 65535)) scm_out_of_range("move-divider", amount);
+        bool failed = false;
+        try {
+            if (active->config->divider_move_) active->config->divider_move_(active->config->host_, dir, scm_to_int(amount));
+            else failed = true;
+        } catch (...) { failed = true; }
+        if (failed) scm_misc_error("move-divider", "native action failed", SCM_EOL);
+        return SCM_UNSPECIFIED;
+    }
+
     static SCM resize_focused_action(SCM value, SCM amount) {
         require_action("resize-focused");
         auto dir = direction(value, "resize-focused");
@@ -643,6 +656,7 @@ struct ConfigRuntime {
         scm_c_define_gsubr("move", 1, 0, 0, reinterpret_cast<scm_t_subr>(move_direction_action));
         scm_c_define_gsubr("resize", 2, 0, 0, reinterpret_cast<scm_t_subr>(resize_action));
         scm_c_define_gsubr("resize-focused", 2, 0, 0, reinterpret_cast<scm_t_subr>(resize_focused_action));
+        scm_c_define_gsubr("move-divider", 2, 0, 0, reinterpret_cast<scm_t_subr>(move_divider_action));
         scm_c_define_gsubr("focus", 1, 0, 0, reinterpret_cast<scm_t_subr>(focus_action));
         scm_c_define_gsubr("close", 0, 1, 0, reinterpret_cast<scm_t_subr>(close_action));
         scm_c_define_gsubr("exit", 0, 0, 0, reinterpret_cast<scm_t_subr>(exit_action));

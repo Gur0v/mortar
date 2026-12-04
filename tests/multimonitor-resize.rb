@@ -15,6 +15,7 @@ module X
   extern 'int XDestroyWindow(void *, unsigned long)'
   extern 'int XDeleteProperty(void *, unsigned long, unsigned long)'
   extern 'int XSync(void *, int)'
+  extern 'int XGetInputFocus(void *, void *, void *)'
   extern 'int XGetGeometry(void *, unsigned long, void *, void *, void *, void *, void *, void *, void *)'
   extern 'unsigned long XInternAtom(void *, char *, int)'
   extern 'int XChangeProperty(void *, unsigned long, unsigned long, unsigned long, int, int, void *, int)'
@@ -61,7 +62,7 @@ Dir.mktmpdir('mortar-multimonitor-') do |dir|
     monitors = IO.popen([xrandr, '--listactivemonitors'], &:read)
     raise "expected two RandR monitors: #{monitors}" unless monitors.include?('Monitors: 2') && monitors.include?('LEFT') && monitors.include?('RIGHT')
     Dir.mkdir(File.join(dir, 'mortar'))
-    File.write(File.join(dir, 'mortar', 'config.scm'), "(bar-mode 'hide)\n(floating-modifier 8)\n(gaps 10 5)\n")
+    File.write(File.join(dir, 'mortar', 'config.scm'), File.read(File.join(__dir__, '..', 'config.scm')) + "\n(bar-mode 'hide)\n(floating-modifier 8)\n(gaps 10 5)\n(border 2 #x285577 #x222222 #xff0000)\n")
     display = X.XOpenDisplay(nil)
     raise 'XOpenDisplay failed' if display.null?
     root = X.XDefaultRootWindow(display)
@@ -93,8 +94,46 @@ Dir.mktmpdir('mortar-multimonitor-') do |dir|
       socket.close
       raise "action failed: #{response}" if response.include?('error')
     end
+    key = lambda do |sym|
+      codes = [0xffe3, 0xffeb, sym].map { |s| X.XKeysymToKeycode(display, s) }
+      raise 'key missing' if codes.include?(0)
+      codes.each { |code| X.XTestFakeKeyEvent(display, code, 1, 0) }
+      codes.reverse_each { |code| X.XTestFakeKeyEvent(display, code, 0, 0) }
+      X.XSync(display, 0)
+    end
+    test_keys = lambda do |axis, negative, positive|
+      windows.sort_by { |w| geometry(display, w)[axis] }.each_with_index do |window, index|
+        request.call(index == 0 ? "(focus '#{axis == 0 ? 'left' : 'up'})" : "(focus '#{axis == 0 ? 'right' : 'down'})")
+        wait_for do
+          focused = Fiddle::Pointer.malloc(Fiddle::SIZEOF_LONG)
+          revert = Fiddle::Pointer.malloc(Fiddle::SIZEOF_INT)
+          X.XGetInputFocus(display, focused, revert)
+          focused[0, Fiddle::SIZEOF_LONG].unpack1('L!') == window
+        end
+        [negative, positive].each_with_index do |sym, i|
+          before = geometry(display, windows.min_by { |w| geometry(display, w)[axis] })[axis + 2]
+          key.call(sym)
+          wait_for do
+            after = geometry(display, windows.min_by { |w| geometry(display, w)[axis] })[axis + 2]
+            after == before + (i == 0 ? -60 : 60)
+          end
+        end
+      end
+    end
+    test_keys.call(0, 0xff51, 0xff53)
+    10.times { key.call(0xff51) }
+    wait_for { geometry(display, windows.first)[2] <= 10 }
+    extreme = windows.map { |w| geometry(display, w) }.sort_by(&:first)
+    raise "overlapping tiles at limit: #{extreme.inspect}" unless extreme[0][0] + extreme[0][2] + 2 * extreme[0][4] <= extreme[1][0]
+    20.times { key.call(0xff53) }
+    wait_for { geometry(display, windows.last)[2] <= 10 }
+    extreme = windows.map { |w| geometry(display, w) }.sort_by(&:first)
+    raise "overlapping tiles at limit: #{extreme.inspect}" unless extreme[0][0] + extreme[0][2] + 2 * extreme[0][4] <= extreme[1][0]
+    6.times { key.call(0xff51) }
+    wait_for { geometry(display, windows.last)[2] > 100 }
     request.call("(toggle-split)")
     wait_for { windows.map { |w| geometry(display, w)[1] }.uniq.size == 2 }
+    test_keys.call(1, 0xff52, 0xff54)
     ["(resize 'up 50)", "(resize-focused 'up 50)"].each do |action|
       before_resize = geometry(display, windows.last)
       request.call(action)

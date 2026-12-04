@@ -319,7 +319,7 @@ int main(int argc, char **argv) {
         std::function<void(mortar::Direction)> focus;
         std::function<void(bool)> focus_sibling;
         std::function<void(mortar::Direction)> move_direction;
-        std::function<void(mortar::Direction, int)> resize, resize_focused;
+        std::function<void(mortar::Direction, int)> resize, resize_focused, move_divider;
         std::function<void(xcb_window_t)> close;
         std::function<void()> scratch_toggle, toggle_split, focus_mode_toggle, focus_parent, focus_child;
         std::function<void(xcb_window_t)> scratch_send;
@@ -1385,6 +1385,14 @@ int main(int argc, char **argv) {
         auto &ws = workspaces[current];
         if (is_fullscreen(ws.focused) != fullscreen.end() || !ws.layout.contains(ws.focused)) return;
         if (ws.layout.resize_focused(ws.focused, direction, pixels, mortar::outer_gap(usable(bounds()), config.gaps().outer))) tile();
+    };
+    config.divider_move([](void *host, mortar::Direction direction, int pixels) {
+        static_cast<Actions *>(host)->move_divider(direction, pixels);
+    });
+    actions.move_divider = [&](mortar::Direction direction, int pixels) {
+        auto &ws = workspaces[current];
+        if (is_fullscreen(ws.focused) != fullscreen.end() || !ws.layout.contains(ws.focused)) return;
+        if (ws.layout.move_divider(ws.focused, direction, pixels, mortar::outer_gap(usable(bounds()), config.gaps().outer))) tile();
     };
     actions.close = [&](xcb_window_t window) {
         if (window && owner(window) < 0) throw std::runtime_error("unmanaged window");
