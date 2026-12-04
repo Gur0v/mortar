@@ -188,9 +188,17 @@ Dir.mktmpdir('mortar-ipc') do |dir|
     Process.wait(wm)
     wm = nil
     stale_inode = File.lstat(custom).ino
+    live_path = File.join(dir, 'live.sock')
+    live = UNIXServer.new(live_path)
     log_reader.close
     log_reader, log_writer = IO.pipe
-    wm = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}", 'XDG_RUNTIME_DIR' => dir, 'XDG_CONFIG_HOME' => dir, 'MORTARSOCK' => custom }, ARGV.fetch(0), err: log_writer)
+    wm = fork do
+      default = File.join(dir, "mortar-ipc.#{Process.uid}.#{Process.pid}.sock")
+      UNIXServer.new(default).close
+      File.write(default + '.1', 'occupied')
+      STDERR.reopen(log_writer)
+      exec({ 'DISPLAY' => ":#{Integer(display)}", 'XDG_RUNTIME_DIR' => dir, 'XDG_CONFIG_HOME' => dir, 'MORTARSOCK' => live_path }, ARGV.fetch(0))
+    end
     log_writer.close
     fallback = Timeout.timeout(10) do
       loop do
@@ -198,14 +206,46 @@ Dir.mktmpdir('mortar-ipc') do |dir|
         break line.split('IPC socket ', 2).last.strip if line.include?('IPC socket ')
       end
     end
-    raise 'fallback path incorrect' unless fallback == File.join(dir, "mortar-ipc.#{Process.uid}.#{wm}.sock")
-    raise 'stale socket replaced' unless File.lstat(custom).ino == stale_inode
+    default = File.join(dir, "mortar-ipc.#{Process.uid}.#{wm}.sock")
+    raise 'fallback path incorrect' unless fallback == default + '.2'
+    raise 'stale socket replaced' unless File.lstat(custom).ino == stale_inode && File.socket?(default)
+    raise 'occupied file replaced' unless File.read(default + '.1') == 'occupied'
+    probe = UNIXSocket.new(live_path)
+    accepted = Timeout.timeout(5) { live.accept }
+    probe.close
+    accepted.close
+    live.close
     restarted = UNIXSocket.new(fallback)
     request = 'eval (getenv "MORTARSOCK")'
     restarted.write([request.bytesize].pack('N') + request)
     size = restarted.read(4).unpack1('N')
     raise 'fallback environment missing' unless restarted.read(size) == %(ok "#{fallback}")
     restarted.close
+    Process.kill('TERM', wm)
+    Process.wait(wm)
+    wm = nil
+    socket_limit = RUBY_PLATFORM.include?('linux') ? 108 : 104
+    log_reader.close
+    log_reader, log_writer = IO.pipe
+    wm = fork do
+      long_dir = File.join(dir, 'x' * (socket_limit - 2 - dir.bytesize - "/mortar-ipc.#{Process.uid}.#{Process.pid}.sock".bytesize))
+      Dir.mkdir(long_dir, 0700)
+      default = File.join(long_dir, "mortar-ipc.#{Process.uid}.#{Process.pid}.sock")
+      UNIXServer.new(default).close
+      STDERR.reopen(log_writer)
+      exec({ 'DISPLAY' => ":#{Integer(display)}", 'XDG_RUNTIME_DIR' => long_dir, 'XDG_CONFIG_HOME' => dir, 'MORTARSOCK' => nil }, ARGV.fetch(0))
+    end
+    log_writer.close
+    fallback = Timeout.timeout(10) do
+      loop do
+        line = log_reader.gets or raise 'Mortar exited before IPC setup'
+        raise line if line.include?('IPC unavailable')
+        break line.split('IPC socket ', 2).last.strip if line.include?('IPC socket ')
+      end
+    end
+    long_dir = File.join(dir, 'x' * (socket_limit - 2 - dir.bytesize - "/mortar-ipc.#{Process.uid}.#{wm}.sock".bytesize))
+    raise 'short fallback path incorrect' unless fallback == File.join(long_dir, '1')
+    UNIXSocket.new(fallback).close
   ensure
     Process.kill('TERM', client) rescue nil if client
     Process.wait(client) rescue nil if client

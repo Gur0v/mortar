@@ -38,6 +38,7 @@
 #include <charconv>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #ifdef __FreeBSD__
 #include <sys/sysctl.h>
 #include <sys/socket.h>
@@ -280,14 +281,23 @@ int main(int argc, char **argv) {
         try {
             if (!ipc) ipc = std::make_unique<mortar::Ipc>(socket_path);
         } catch (const std::system_error &error) {
-            if (!override_path || !*override_path || error.code().value() != EEXIST) throw;
+            if (error.code().value() != EEXIST) throw;
             const char *runtime = std::getenv("XDG_RUNTIME_DIR");
             if (!runtime || !std::filesystem::path(runtime).is_absolute())
                 throw std::runtime_error("XDG_RUNTIME_DIR must be an absolute private directory");
-            std::fprintf(stderr, "mortar: IPC path occupied, using default path\n");
+            std::fprintf(stderr, "mortar: IPC path occupied, using alternate path\n");
             socket_path = std::string(runtime) + "/mortar-ipc." + std::to_string(geteuid()) + "." +
                           std::to_string(getpid()) + ".sock";
-            ipc = std::make_unique<mortar::Ipc>(socket_path);
+            for (unsigned attempt = 0; attempt < 100 && !ipc; ++attempt) {
+                std::string candidate = socket_path + (attempt ? "." + std::to_string(attempt) : "");
+                if (candidate.size() >= sizeof(sockaddr_un::sun_path))
+                    candidate = std::string(runtime) + "/" + std::to_string(attempt);
+                try { ipc = std::make_unique<mortar::Ipc>(candidate); }
+                catch (const std::system_error &retry_error) {
+                    if (retry_error.code().value() != EEXIST) throw;
+                }
+            }
+            if (!ipc) throw std::runtime_error("cannot find unused IPC socket path");
         }
         if (setenv("MORTARSOCK", ipc->path().c_str(), 1) < 0)
             throw std::system_error(errno, std::generic_category(), "setenv MORTARSOCK");
