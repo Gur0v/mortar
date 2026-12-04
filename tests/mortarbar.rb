@@ -29,7 +29,7 @@ end
 
 bar = ARGV.fetch(0)
 reader, writer = IO.pipe
-server = Process.spawn('Xvfb', '-displayfd', '3', '-screen', '0', '800x600x24', 3 => writer, out: File::NULL, err: File::NULL)
+server = Process.spawn('Xvfb', '-noreset', '-displayfd', '3', '-screen', '0', '800x600x24', 3 => writer, out: File::NULL, err: File::NULL)
 writer.close
 begin
   display = Timeout.timeout(10) { reader.gets }
@@ -261,8 +261,16 @@ begin
     sleep 0.3
     connection = X11.XOpenDisplay(":#{Integer(display)}")
     root = X11.XDefaultRootWindow(connection)
-    X11.XQueryTree(connection, root, root_return, parent, children, count)
-    abort 'large font bar missing' unless count[0, Fiddle::SIZEOF_INT].unpack1('I') == 1
+    abort 'X server reset between bars' unless X11.XInternAtom(connection, '_NET_DESKTOP_NAMES', 1) == names
+    Timeout.timeout(10) do
+      loop do
+        X11.XQueryTree(connection, root, root_return, parent, children, count)
+        break if count[0, Fiddle::SIZEOF_INT].unpack1('I') == 1
+        list = Fiddle::Pointer.new(children[0, Fiddle::SIZEOF_VOIDP].unpack1('J'))
+        X11.XFree(list) unless list.null?
+        sleep 0.02
+      end
+    end
     list = Fiddle::Pointer.new(children[0, Fiddle::SIZEOF_VOIDP].unpack1('J'))
     large = list[0, Fiddle::SIZEOF_LONG].unpack1('L!')
     X11.XFree(list)
@@ -403,14 +411,20 @@ begin
         list = Fiddle::Pointer.new(children[0, Fiddle::SIZEOF_VOIDP].unpack1('J'))
         aligned = list[0, Fiddle::SIZEOF_LONG].unpack1('L!')
         X11.XFree(list)
-        image = X11.XGetImage(connection, aligned, 0, 0, 800, height, -1, 2)
-        rows = [(0...100), (700...800)].map do |columns|
-          (0...height).select { |y| columns.any? { |x| (X11.XGetPixel(image, x, y) & 0xffffff) != 0 } }
+        rows = nil
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+        loop do
+          image = X11.XGetImage(connection, aligned, 0, 0, 800, height, -1, 2)
+          rows = [(0...100), (700...800)].map do |columns|
+            (0...height).select { |y| columns.any? { |x| (X11.XGetPixel(image, x, y) & 0xffffff) != 0 } }
+          end
+          X11.XDestroyImage(image)
+          break if !rows[0].empty? && rows[0] == rows[1]
+          abort "workspace/status baseline mismatch at height #{height}: #{rows.inspect}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          sleep 0.02
         end
-        abort "workspace/status baseline mismatch at height #{height}: #{rows.inspect}" unless !rows[0].empty? && rows[0] == rows[1]
         abort "text outside center at height #{height}: #{rows[0].inspect}" unless (rows[0].first + rows[0].last - (height - 1)).abs <= 10
         label_rows << rows[0]
-        X11.XDestroyImage(image)
         X11.XCloseDisplay(connection)
         Process.kill('TERM', pid)
         Process.wait(pid)
@@ -427,8 +441,15 @@ begin
       sleep 0.2
       connection = X11.XOpenDisplay(":#{Integer(display)}")
       root = X11.XDefaultRootWindow(connection)
-      X11.XQueryTree(connection, root, root_return, parent, children, count)
-      abort "selected output #{name} count incorrect" unless count[0, Fiddle::SIZEOF_INT].unpack1('I') == expected
+      Timeout.timeout(10) do
+        loop do
+          X11.XQueryTree(connection, root, root_return, parent, children, count)
+          break if count[0, Fiddle::SIZEOF_INT].unpack1('I') == expected
+          list = Fiddle::Pointer.new(children[0, Fiddle::SIZEOF_VOIDP].unpack1('J'))
+          X11.XFree(list) unless list.null?
+          sleep 0.02
+        end
+      end
       list = Fiddle::Pointer.new(children[0, Fiddle::SIZEOF_VOIDP].unpack1('J'))
       if expected == 1
         selected = list[0, Fiddle::SIZEOF_LONG].unpack1('L!')
