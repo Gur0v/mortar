@@ -465,8 +465,12 @@ begin
   end
 
   unless multi
+    signals_reader, signals_writer = IO.pipe
+    code = 'trap("USR1") { STDERR.puts("stop") }; trap("USR2") { STDERR.puts("continue") }; STDERR.sync = true; STDOUT.write(%Q({"version":1,"stop_signal":#{Signal.list["USR1"]},"cont_signal":#{Signal.list["USR2"]}}\n[[]\n)); STDOUT.flush; loop { sleep 1 }'
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
-                        '2236962', '16777215', '2643319', '3355443', '--hidden', '--')
+                        '2236962', '16777215', '2643319', '3355443', '--hidden', '--', RbConfig.ruby, '-e', code, err: signals_writer)
+    signals_writer.close
+    abort 'missing initial stop' unless Timeout.timeout(10) { signals_reader.gets } == "stop\n"
     connection = X11.XOpenDisplay(":#{Integer(display)}")
     root = X11.XDefaultRootWindow(connection)
     key = X11.XKeysymToKeycode(connection, 0xffeb)
@@ -485,6 +489,7 @@ begin
     X11.XTestFakeKeyEvent(connection, key, 1, 0)
     X11.XSync(connection, 0)
     Timeout.timeout(10) { sleep 0.02 until get_windows.call.size == 1 }
+    abort 'missing continue' unless Timeout.timeout(10) { signals_reader.gets } == "continue\n"
     window = get_windows.call.first
     [strut, X11.XInternAtom(connection, '_MORTAR_BAR_OUTPUT', 0)].each do |property|
       X11.XGetWindowProperty(connection, window, property, 0, 12, 0, 6, actual_type, actual_format, items, remaining, data)
@@ -493,10 +498,12 @@ begin
     X11.XTestFakeKeyEvent(connection, key, 0, 0)
     X11.XSync(connection, 0)
     Timeout.timeout(10) { sleep 0.02 until get_windows.call.empty? }
+    abort 'missing stop' unless Timeout.timeout(10) { signals_reader.gets } == "stop\n"
     urgent = X11.XInternAtom(connection, '_MORTAR_URGENT_WORKSPACES', 0)
     X11.XChangeProperty(connection, root, urgent, 6, 32, 0, [1].pack('L!'), 1)
     X11.XSync(connection, 0)
     Timeout.timeout(10) { sleep 0.02 until get_windows.call.size == 1 }
+    abort 'missing urgent continue' unless Timeout.timeout(10) { signals_reader.gets } == "continue\n"
     X11.XTestFakeKeyEvent(connection, key, 1, 0)
     X11.XSync(connection, 0)
     X11.XChangeProperty(connection, root, urgent, 6, 32, 0, '', 0)
@@ -506,6 +513,7 @@ begin
     X11.XTestFakeKeyEvent(connection, key, 0, 0)
     X11.XSync(connection, 0)
     Timeout.timeout(10) { sleep 0.02 until get_windows.call.empty? }
+    abort 'missing stop after urgency' unless Timeout.timeout(10) { signals_reader.gets } == "stop\n"
     X11.XChangeProperty(connection, root, urgent, 6, 32, 0, [1].pack('L!'), 1)
     X11.XSync(connection, 0)
     Timeout.timeout(10) { sleep 0.02 until get_windows.call.size == 1 }
@@ -515,6 +523,7 @@ begin
     X11.XCloseDisplay(connection)
     Process.kill('TERM', pid)
     Process.wait(pid)
+    signals_reader.close
   end
 
   pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, RbConfig.ruby, '-e',
@@ -547,6 +556,38 @@ begin
     ready_reader.close
     Process.kill('TERM', pid)
     Process.wait(pid)
+  end
+
+  unless multi
+    [false, true].each do |disabled|
+      status_reader, status_writer = IO.pipe
+      header = disabled ? '{"version":1,"stop_signal":0,"cont_signal":0}' : '{"version":1}'
+      code = 'STDERR.puts(Process.pid); STDERR.flush; STDOUT.puts(ARGV[0]); STDOUT.puts("[[]"); STDOUT.flush; loop { sleep 1 }'
+      pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
+                          '2236962', '16777215', '2643319', '3355443', '--hidden', '--', RbConfig.ruby, '-e', code, header, err: status_writer)
+      status_writer.close
+      status_pid = Integer(Timeout.timeout(10) { status_reader.gets })
+      connection = X11.XOpenDisplay(":#{Integer(display)}")
+      key = X11.XKeysymToKeycode(connection, 0xffeb)
+      state = -> { IO.popen(['ps', '-o', 'stat=', '-p', status_pid.to_s], &:read).strip }
+      if disabled
+        sleep 0.3
+        abort 'zero stop signal stopped status' if state.call.start_with?('T')
+      else
+        Timeout.timeout(10) { sleep 0.02 until state.call.start_with?('T') }
+        X11.XTestFakeKeyEvent(connection, key, 1, 0)
+        X11.XSync(connection, 0)
+        Timeout.timeout(10) { sleep 0.02 while state.call.start_with?('T') }
+        X11.XTestFakeKeyEvent(connection, key, 0, 0)
+        X11.XSync(connection, 0)
+        Timeout.timeout(10) { sleep 0.02 until state.call.start_with?('T') }
+      end
+      X11.XCloseDisplay(connection)
+      Process.kill('TERM', pid)
+      Timeout.timeout(10) { Process.wait(pid) }
+      Timeout.timeout(10) { sleep 0.02 until state.call.empty? || state.call.start_with?('Z') }
+      status_reader.close
+    end
   end
 
   if File.file?('/proc/self/stat')

@@ -656,6 +656,7 @@ int main(int argc, char **argv) {
     draw_all();
     bool running = true;
     bool dirty = false;
+    bool status_visible = true;
     while (running && !stopping && !xcb_connection_has_error(c)) {
         if (watchdog > 0) {
             siginfo_t info {};
@@ -772,6 +773,12 @@ int main(int argc, char **argv) {
             free(event);
         }
         if (!running) break;
+        bool visible = !bars.empty();
+        if (child > 0 && visible != status_visible && (parser.stop_signal() || parser.cont_signal())) {
+            int signal = visible ? parser.cont_signal() : parser.stop_signal();
+            if (signal) kill(child, signal);
+            status_visible = visible;
+        }
         if (dirty) { draw_all(); dirty = false; continue; }
         pollfd fds[] = {{xcb_get_file_descriptor(c), POLLIN, 0}, {input_open ? input_fd : -1, POLLIN, 0},
                         {output_open && !output.empty() ? output_fd : -1, POLLOUT, 0}};
