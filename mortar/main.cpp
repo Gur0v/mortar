@@ -40,6 +40,7 @@
 #include <sys/stat.h>
 #ifdef __FreeBSD__
 #include <sys/sysctl.h>
+#include <sys/socket.h>
 #include <limits.h>
 #else
 #include <sys/syscall.h>
@@ -122,6 +123,9 @@ int main(int argc, char **argv) {
     std::uint64_t inherited_inode = 0;
     std::string inherited_path;
     std::vector<pid_t> inherited_children;
+#ifdef __FreeBSD__
+    bool ipc_restart_failed = false;
+#endif
     auto parse = [](const char *text, auto &value) {
         auto end = text + std::strlen(text);
         auto result = std::from_chars(text, end, value);
@@ -180,6 +184,22 @@ int main(int argc, char **argv) {
             return EXIT_FAILURE;
         }
         close(restart_fd);
+#ifdef __FreeBSD__
+        if (inherited_ipc >= 0) {
+            pid_t helper = static_cast<pid_t>(inherited_inode);
+            if (helper <= 0 || static_cast<std::uint64_t>(helper) != inherited_inode || !is_child(helper)) {
+                close(inherited_ipc);
+                std::fputs("mortar: invalid IPC restart helper\n", stderr);
+                return EXIT_FAILURE;
+            }
+            bool pending = false;
+            ipc_restart_failed = !mortar::Ipc::finish_restart_helper(inherited_ipc, helper, true, pending);
+            if (pending) inherited_children.push_back(helper);
+            if (ipc_restart_failed)
+                std::fputs("mortar: IPC restart helper failed; socket may remain occupied\n", stderr);
+            inherited_ipc = -1;
+        }
+#endif
     } else if (argc != 1) {
         std::fputs("mortar: invalid arguments\n", stderr);
         return EXIT_FAILURE;
@@ -242,6 +262,21 @@ int main(int argc, char **argv) {
             socket_path = std::string(runtime) + "/mortar-ipc." + std::to_string(geteuid()) + "." +
                           std::to_string(getpid()) + ".sock";
         }
+#ifdef __FreeBSD__
+        if (ipc_restart_failed) {
+            std::filesystem::path directory = std::filesystem::path(inherited_path).parent_path();
+            if (!directory.is_absolute()) throw std::runtime_error("invalid inherited IPC directory");
+            for (char candidate : std::string("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")) {
+                if (ipc) break;
+                socket_path = (directory / std::string(1, candidate)).string();
+                try { ipc = std::make_unique<mortar::Ipc>(socket_path); }
+                catch (const std::system_error &error) {
+                    if (error.code().value() != EEXIST) throw;
+                }
+            }
+            if (!ipc) throw std::runtime_error("cannot find unused IPC socket path");
+        }
+#endif
         try {
             if (!ipc) ipc = std::make_unique<mortar::Ipc>(socket_path);
         } catch (const std::system_error &error) {
@@ -949,6 +984,12 @@ int main(int argc, char **argv) {
             }
         }
         }
+        if (!requests.empty()) {
+            set_crossing_events(false);
+            for (const auto &request : requests)
+                xcb_configure_window(c, request.window, request.mask, request.values.data());
+            set_crossing_events(true);
+        }
         xcb_flush(c);
     };
     std::function<void(xcb_window_t, bool)> set_fullscreen;
@@ -1008,12 +1049,6 @@ int main(int argc, char **argv) {
         if (target && target != window && owner(target) == static_cast<int>(current)) {
             pending_focus.push_back(target);
             focus_sequence = static_cast<uint16_t>(xcb_change_property(c, XCB_PROP_MODE_REPLACE, root, focus_time, XCB_ATOM_WINDOW, 32, 0, nullptr).sequence);
-        }
-        if (!requests.empty()) {
-            set_crossing_events(false);
-            for (const auto &request : requests)
-                xcb_configure_window(c, request.window, request.mask, request.values.data());
-            set_crossing_events(true);
         }
         xcb_flush(c);
     };
@@ -2029,8 +2064,7 @@ int main(int argc, char **argv) {
         xcb_flush(c);
         int fd = -1, ipc_fd = -1, xflags = -1;
 #ifdef __FreeBSD__
-        std::string ipc_path;
-        std::function<void(int)> ipc_on_close;
+        pid_t ipc_helper = -1;
 #endif
         try {
             if (executable_error) throw std::runtime_error("cannot resolve executable path");
@@ -2082,7 +2116,9 @@ int main(int argc, char **argv) {
             if (fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0)
                 throw std::system_error(errno, std::generic_category(), "seal restart snapshot");
             mortar::Ipc::Handoff handoff{-1, 0, ""};
-#ifndef __FreeBSD__
+#ifdef __FreeBSD__
+            if (ipc) { handoff = ipc->restart_helper(); ipc_fd = handoff.fd; ipc_helper = static_cast<pid_t>(handoff.inode); }
+#else
             if (ipc) { handoff = ipc->handoff(); ipc_fd = handoff.fd; }
 #endif
             auto fd_arg = std::to_string(fd), bar_arg = std::to_string(bar);
@@ -2095,35 +2131,22 @@ int main(int argc, char **argv) {
             std::vector<char *> pointers;
             for (auto &arg : args) pointers.push_back(arg.data());
             pointers.push_back(nullptr);
-#ifdef __FreeBSD__
-            if (ipc) {
-                ipc_path = ipc->path();
-                ipc_on_close = ipc->on_close;
-                ipc.reset();
-                subscribers.clear();
-                window_subscribers.clear();
-                output_subscribers.clear();
-            }
-#endif
             execv(executable.c_str(), pointers.data());
             throw std::system_error(errno, std::generic_category(), "exec restart");
         } catch (const std::exception &error) {
             if (xflags >= 0 && fcntl(xcb_get_file_descriptor(c), F_SETFD, xflags) < 0)
                 std::fprintf(stderr, "mortar: cannot restore X descriptor flags: %s\n", std::strerror(errno));
             if (fd >= 0) close(fd);
-            if (ipc_fd >= 0) close(ipc_fd);
-            std::fprintf(stderr, "mortar: restart failed: %s\n", error.what());
 #ifdef __FreeBSD__
-            if (!ipc_path.empty()) {
-                try {
-                    ipc = std::make_unique<mortar::Ipc>(ipc_path);
-                    ipc->on_close = std::move(ipc_on_close);
-                } catch (const std::exception &ipc_error) {
-                    unsetenv("MORTARSOCK");
-                    std::fprintf(stderr, "mortar: IPC unavailable after restart failure: %s\n", ipc_error.what());
-                }
-            }
+            if (ipc_helper > 0) {
+                bool pending = false;
+                mortar::Ipc::finish_restart_helper(ipc_fd, ipc_helper, false, pending);
+                if (pending) children.push_back(ipc_helper);
+            } else if (ipc_fd >= 0) close(ipc_fd);
+#else
+            if (ipc_fd >= 0) close(ipc_fd);
 #endif
+            std::fprintf(stderr, "mortar: restart failed: %s\n", error.what());
         }
     };
     auto reload = [&] {

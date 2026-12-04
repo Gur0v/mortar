@@ -18,6 +18,10 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#ifdef __FreeBSD__
+#include <sys/wait.h>
+#include <signal.h>
+#endif
 #include <unistd.h>
 
 namespace mortar {
@@ -176,6 +180,77 @@ Ipc::Handoff Ipc::handoff() const {
     if (fd < 0) fail("duplicate IPC listener");
     return {fd, socket_inode_, path_};
 }
+
+#ifdef __FreeBSD__
+bool Ipc::finish_restart_helper(int fd, int pid, bool authorize, bool& pending) {
+    char request = 'R', response = 0;
+    bool success = false;
+    if (authorize && ::send(fd, &request, 1, MSG_NOSIGNAL | MSG_DONTWAIT) == 1) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        pollfd ready {fd, POLLIN, 0};
+        for (;;) {
+            auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+            if (remaining <= 0) break;
+            int result = poll(&ready, 1, static_cast<int>(remaining));
+            if (result < 0 && errno == EINTR) continue;
+            if (result > 0) success = recv(fd, &response, 1, MSG_DONTWAIT) == 1 && response == 'K';
+            break;
+        }
+    }
+    close(fd);
+    int status = 0;
+    pid_t waited;
+    do { waited = waitpid(pid, &status, WNOHANG); } while (waited < 0 && errno == EINTR);
+    if (waited == 0) {
+        kill(pid, SIGKILL);
+        do { waited = waitpid(pid, &status, WNOHANG); } while (waited < 0 && errno == EINTR);
+    }
+    pending = waited == 0;
+    return success;
+}
+
+Ipc::Handoff Ipc::restart_helper() const {
+    Handoff handoff{-1, 0, path_};
+    int channel[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, channel) < 0) fail("create IPC restart channel");
+    int flags = fcntl(channel[0], F_GETFD);
+    if (flags < 0 || fcntl(channel[0], F_SETFD, flags & ~FD_CLOEXEC) < 0) {
+        int error = errno;
+        close(channel[0]); close(channel[1]); errno = error;
+        fail("prepare IPC restart channel");
+    }
+    pid_t child = fork();
+    if (child < 0) {
+        int error = errno;
+        close(channel[0]); close(channel[1]); errno = error;
+        fail("fork IPC restart helper");
+    }
+    if (child == 0) {
+        close(channel[0]);
+        int control = fcntl(channel[1], F_DUPFD_CLOEXEC, 5);
+        int directory = fcntl(dir_, F_DUPFD_CLOEXEC, 5);
+        if (control < 0 || directory < 0 || dup2(control, 3) < 0 || dup2(directory, 4) < 0) _exit(1);
+        closefrom(5);
+        close(0); close(1); close(2);
+        char request = 0;
+        ssize_t n;
+        do { n = read(3, &request, 1); } while (n < 0 && errno == EINTR);
+        struct stat st {};
+        char result = 0;
+        if (n == 1 && request == 'R' && fstatat(4, name_.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISSOCK(st.st_mode) && st.st_uid == geteuid() && st.st_ino == socket_inode_ &&
+            unlinkat(4, name_.c_str(), 0) == 0) result = 'K';
+        if (n == 1) {
+            do { n = ::send(3, &result, 1, MSG_NOSIGNAL); } while (n < 0 && errno == EINTR);
+        }
+        _exit(result == 'K' ? 0 : 1);
+    }
+    close(channel[1]);
+    handoff.fd = channel[0];
+    handoff.inode = static_cast<std::uint64_t>(child);
+    return handoff;
+}
+#endif
 
 Ipc::Ipc(const Handoff& handoff) : path_(handoff.path) {
     const auto separator = path_.rfind('/');

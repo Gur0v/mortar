@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
+#include <csignal>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/syscall.h>
@@ -84,6 +85,70 @@ int main(int argc, char** argv) {
             check(std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0);
         check(closedir(contents) == 0);
     }
+#ifdef __FreeBSD__
+    {
+        mortar::Ipc ipc(std::string(directory) + "/socket");
+        int client = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        sockaddr_un address {};
+        address.sun_family = AF_UNIX;
+        std::strcpy(address.sun_path, ipc.path().c_str());
+        check(client >= 0 && connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+        auto fds = ipc.poll_fds();
+        check(poll(fds.data(), fds.size(), 1000) > 0);
+        ipc.dispatch(fds, [](int, std::string_view) {});
+        auto helper = ipc.restart_helper();
+        bool pending = false;
+        char* args[] = {const_cast<char*>("missing"), nullptr};
+        check(execv("/nonexistent/mortar-exec-test", args) == -1);
+        check(!mortar::Ipc::finish_restart_helper(helper.fd, static_cast<pid_t>(helper.inode), false, pending));
+        check(access(ipc.path().c_str(), F_OK) == 0);
+        const char frame[] = {0, 0, 0, 1, 'x'};
+        check(write(client, frame, sizeof(frame)) == sizeof(frame));
+        fds = ipc.poll_fds();
+        check(poll(fds.data(), fds.size(), 1000) > 0);
+        bool received = false;
+        ipc.dispatch(fds, [&](int, std::string_view value) { received = value == "x"; });
+        fds = ipc.poll_fds();
+        check(poll(fds.data(), fds.size(), 1000) > 0);
+        ipc.dispatch(fds, [&](int, std::string_view value) { received = value == "x"; });
+        check(received);
+        helper = ipc.restart_helper();
+        check(kill(static_cast<pid_t>(helper.inode), SIGKILL) == 0);
+        check(!mortar::Ipc::finish_restart_helper(helper.fd, static_cast<pid_t>(helper.inode), true, pending));
+        check(access(ipc.path().c_str(), F_OK) == 0);
+        pid_t unrelated = fork();
+        check(unrelated >= 0);
+        if (unrelated == 0) _exit(23);
+        helper = ipc.restart_helper();
+        check(kill(static_cast<pid_t>(helper.inode), SIGSTOP) == 0);
+        int stopped = 0;
+        check(waitpid(static_cast<pid_t>(helper.inode), &stopped, WUNTRACED) > 0 && WIFSTOPPED(stopped));
+        auto started = std::chrono::steady_clock::now();
+        check(!mortar::Ipc::finish_restart_helper(helper.fd, static_cast<pid_t>(helper.inode), true, pending));
+        check(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
+        int unrelated_status = 0;
+        check(waitpid(unrelated, &unrelated_status, 0) == unrelated && WIFEXITED(unrelated_status) && WEXITSTATUS(unrelated_status) == 23);
+        if (pending) check(waitpid(static_cast<pid_t>(helper.inode), nullptr, 0) == static_cast<pid_t>(helper.inode));
+        check(access(ipc.path().c_str(), F_OK) == 0);
+        helper = ipc.restart_helper();
+        check(unlink(ipc.path().c_str()) == 0);
+        int replacement_file = open(ipc.path().c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+        check(replacement_file >= 0);
+        close(replacement_file);
+        check(!mortar::Ipc::finish_restart_helper(helper.fd, static_cast<pid_t>(helper.inode), true, pending));
+        struct stat replacement_stat {};
+        check(lstat(ipc.path().c_str(), &replacement_stat) == 0 && S_ISREG(replacement_stat.st_mode));
+        check(unlink(ipc.path().c_str()) == 0);
+        close(client);
+    }
+    {
+        mortar::Ipc ipc(std::string(directory) + "/socket");
+        auto helper = ipc.restart_helper();
+        bool pending = false;
+        check(mortar::Ipc::finish_restart_helper(helper.fd, static_cast<pid_t>(helper.inode), true, pending));
+        mortar::Ipc replacement(ipc.path());
+    }
+#endif
     {
         mortar::Ipc ipc(std::string(directory) + "/socket");
         path = ipc.path();

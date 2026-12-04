@@ -247,6 +247,39 @@ Dir.mktmpdir('mortar-restart-') do |dir|
     wm = nil
     raise 'WM failed to exit after replacement' unless status.success?
     raise 'Replacement path was not preserved' unless File.file?(socket_path) && File.read(socket_path) == 'replacement'
+    if RUBY_PLATFORM.include?('freebsd')
+      File.unlink(socket_path)
+      long_dir = File.join(dir, 'd' * (98 - dir.bytesize))
+      Dir.mkdir(long_dir, 0700)
+      socket_path = File.join(long_dir, 's')
+      env['MORTARSOCK'] = socket_path
+      env['XDG_RUNTIME_DIR'] = nil
+      wm = Process.spawn(env, binary, out: File::NULL, err: log)
+      wait.call('IPC did not start for fallback test') { File.socket?(socket_path) }
+      wait.call('WM not ready for fallback test') { request.call('(+ 1 2)') == 'ok 3' }
+      socket = UNIXSocket.new(socket_path)
+      File.unlink(socket_path)
+      File.write(socket_path, 'occupied')
+      occupied_fallback = File.join(long_dir, 'a')
+      File.write(occupied_fallback, 'occupied fallback')
+      text = 'eval (restart)'
+      socket.write([text.bytesize].pack('N') + text)
+      socket.close
+      fallback = File.join(long_dir, 'b')
+      wait.call('Fallback IPC did not start') { File.socket?(fallback) }
+      raise 'Original path changed' unless File.read(socket_path) == 'occupied'
+      raise 'Occupied fallback changed' unless File.read(occupied_fallback) == 'occupied fallback'
+      UNIXSocket.open(fallback) do |client|
+        text = 'eval (+ 1 2)'
+        client.write([text.bytesize].pack('N') + text)
+        raise 'Fallback IPC failed' unless Timeout.timeout(5) { client.read(4) && client.read(4) } == 'ok 3'
+        text = 'eval (exit)'
+        client.write([text.bytesize].pack('N') + text)
+      end
+      _, status = Timeout.timeout(10) { Process.wait2(wm) }
+      wm = nil
+      raise 'WM failed to exit after fallback' unless status.success?
+    end
   ensure
     X11.XCloseDisplay(connection) if connection && !connection.null?
     [wm, server].compact.each do |pid|

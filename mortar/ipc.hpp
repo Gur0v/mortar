@@ -26,6 +26,10 @@ public:
     explicit Ipc(const std::string& path);
     explicit Ipc(const Handoff& handoff);
     Handoff handoff() const;
+#ifdef __FreeBSD__
+    Handoff restart_helper() const;
+    static bool finish_restart_helper(int fd, int pid, bool authorize, bool& pending);
+#endif
     ~Ipc();
     Ipc(const Ipc&) = delete;
     Ipc& operator=(const Ipc&) = delete;
