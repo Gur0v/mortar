@@ -11,7 +11,6 @@ begin
   env = { 'DISPLAY' => ":#{Integer(display)}" }
   settings = ['--mortar-settings', 'bottom', 'monospace 10', '0', '16777215', '2643319', '0']
 
-  # With the tray enabled, a client can dock, is laid out inside the bar and survives removal of another icon.
   pid = Process.spawn(env, bar, *settings, '--', 'sleep', '60', err: File::NULL)
   begin
     abort 'tray client failed' unless Timeout.timeout(30) { system(env, client) }
@@ -21,7 +20,6 @@ begin
     Process.wait(pid) rescue nil
   end
 
-  # A second bar runs without the tray and leaves the owned one working; --no-tray creates none.
   pid = Process.spawn(env, bar, *settings, '--', 'sleep', '60', err: File::NULL)
   begin
     sleep 1

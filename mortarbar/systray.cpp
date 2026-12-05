@@ -117,7 +117,6 @@ void Systray::remove(std::size_t index) {
 
 bool Systray::read_mapped(xcb_connection_t* c, xcb_window_t window) const {
     auto* reply = xcb_get_property_reply(c, xcb_get_property(c, 0, window, xembed_info_atom_, xembed_info_atom_, 0, 2), nullptr);
-    // A client without _XEMBED_INFO is treated as wanting to be shown.
     bool mapped = true;
     if (reply && reply->format == 32 && xcb_get_property_value_length(reply) >= 8) {
         std::uint32_t info[2];
@@ -171,8 +170,6 @@ bool Systray::handle_event(xcb_connection_t* c, const xcb_generic_event_t* event
         return false;
     }
     case XCB_REPARENT_NOTIFY: {
-        // Only an icon that was taken away from us by its client is dropped;
-        // our own reparents may produce stale notifications, so ask the server.
         auto* reparented = reinterpret_cast<const xcb_reparent_notify_event_t*>(event);
         for (std::size_t i = 0; i < icons_.size(); ++i) {
             if (icons_[i].window != reparented->window) continue;

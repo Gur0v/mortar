@@ -53,7 +53,6 @@ begin
   count = Fiddle::Pointer.malloc(Fiddle::SIZEOF_INT)
   abort 'cannot query windows' if X11.XQueryTree(connection, root, root_return, parent, children, count) == 0
   multi = ARGV[1] == 'outputs'
-  # The first root child is the system tray selection owner, created before any bar.
   abort 'bar window count incorrect' unless count[0, Fiddle::SIZEOF_INT].unpack1('I') == (multi ? 4 : 2)
   list = Fiddle::Pointer.new(children[0, Fiddle::SIZEOF_VOIDP].unpack1('J'))
   windows = list[0, (multi ? 4 : 2) * Fiddle::SIZEOF_LONG].unpack('L!*')
@@ -551,7 +550,6 @@ begin
     end
     before = count_pipes.call if count_pipes
     Process.kill('USR1', status_pid)
-    # The bar shares this stderr pipe, so skip any unrelated diagnostics ahead of "closed".
     received = +''
     begin
       Timeout.timeout(10) { received << ready_reader.readpartial(256) until received.include?('closed') }

@@ -1,4 +1,3 @@
-// XEmbed system tray client used by tests/systray.rb to exercise mortarbar's tray.
 #include <xcb/xcb.h>
 
 #include <chrono>
@@ -73,7 +72,7 @@ void request_dock(xcb_window_t owner, xcb_window_t icon) {
     message.window = owner;
     message.type = atom("_NET_SYSTEM_TRAY_OPCODE");
     message.data.data32[0] = XCB_CURRENT_TIME;
-    message.data.data32[1] = 0; // SYSTEM_TRAY_REQUEST_DOCK
+    message.data.data32[1] = 0;
     message.data.data32[2] = icon;
     xcb_send_event(c, 0, owner, 0, reinterpret_cast<const char *>(&message));
     xcb_flush(c);
@@ -121,7 +120,7 @@ int main() {
     request_dock(owner, first);
     request_dock(owner, second);
     request_dock(owner, hidden);
-    request_dock(owner, first); // duplicates are ignored
+    request_dock(owner, first);
 
     bool notified = false;
     Info a, b, h;
@@ -135,13 +134,11 @@ int main() {
     if (a.x < 0 || a.y < 0 || b.x + b.width > a.parent_width || a.y + a.height > a.parent_height) return fail("icon outside the bar");
     if (a.width != a.height || a.width < 8) return fail("icon size is not square");
 
-    // Removing the last icon moves the remaining one to the right edge.
     xcb_destroy_window(c, second);
     xcb_flush(c);
     const int expected = b.x;
     if (!wait_for([&] { return query(first, a) && a.x == expected && a.viewable; })) return fail("remaining icon did not move after removal");
 
-    // XEmbed info flipping to mapped makes the hidden icon appear.
     const auto info = atom("_XEMBED_INFO");
     const uint32_t mapped[] = {0, 1};
     xcb_change_property(c, XCB_PROP_MODE_REPLACE, hidden, info, info, 32, 2, mapped);
