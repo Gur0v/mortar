@@ -53,9 +53,11 @@ begin
   count = Fiddle::Pointer.malloc(Fiddle::SIZEOF_INT)
   abort 'cannot query windows' if X11.XQueryTree(connection, root, root_return, parent, children, count) == 0
   multi = ARGV[1] == 'outputs'
-  abort 'bar window count incorrect' unless count[0, Fiddle::SIZEOF_INT].unpack1('I') == (multi ? 3 : 1)
+  # The first root child is the system tray selection owner, created before any bar.
+  abort 'bar window count incorrect' unless count[0, Fiddle::SIZEOF_INT].unpack1('I') == (multi ? 4 : 2)
   list = Fiddle::Pointer.new(children[0, Fiddle::SIZEOF_VOIDP].unpack1('J'))
-  windows = list[0, (multi ? 3 : 1) * Fiddle::SIZEOF_LONG].unpack('L!*')
+  windows = list[0, (multi ? 4 : 2) * Fiddle::SIZEOF_LONG].unpack('L!*')
+  windows.shift
   window = multi ? windows[1] : windows.last
   X11.XFree(list)
   strut = X11.XInternAtom(connection, '_NET_WM_STRUT_PARTIAL', 0)
@@ -257,7 +259,7 @@ begin
 
   unless multi
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'bottom', 'monospace 30',
-                        '2236962', '16777215', '2643319', '3355443', '--')
+                        '2236962', '16777215', '2643319', '3355443', '--no-tray', '--')
     sleep 0.3
     connection = X11.XOpenDisplay(":#{Integer(display)}")
     root = X11.XDefaultRootWindow(connection)
@@ -289,7 +291,7 @@ begin
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'bottom', 'monospace 30',
                         '2236962', '16777215', '2643319', '3355443', '--workspace-colors',
                         '0', '16777215', '0', '16777215', '0', '8947848', '0', '16711680', '0', '--height', '40', '--status-padding', '4',
-                        '--status-edge-padding', '20', '--', RbConfig.ruby, '-e', code, 'a b', err: File::NULL)
+                        '--status-edge-padding', '20', '--no-tray', '--', RbConfig.ruby, '-e', code, 'a b', err: File::NULL)
     sleep 0.3
     connection = X11.XOpenDisplay(":#{Integer(display)}")
     root = X11.XDefaultRootWindow(connection)
@@ -344,7 +346,7 @@ begin
     click_reader, click_writer = IO.pipe
     status = 'require "json"; STDOUT.puts({version: 1, click_events: true}.to_json); STDOUT.puts([[{full_text: "W" * 200, name: "clipped", background: "#ff0000"}, {full_text: "right", name: "right", instance: "one", min_width: 100, background: "#00ff00"}]].first.to_json.prepend("[")); STDOUT.flush; STDIN.each_line { |line| STDERR.write(line); STDERR.flush }'
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'bottom', 'monospace 10',
-                        '0', '16777215', '2643319', '0', '--', RbConfig.ruby, '-e', status, err: click_writer)
+                        '0', '16777215', '2643319', '0', '--no-tray', '--', RbConfig.ruby, '-e', status, err: click_writer)
     click_writer.close
     connection = X11.XOpenDisplay(":#{Integer(display)}")
     root = X11.XDefaultRootWindow(connection)
@@ -398,7 +400,7 @@ begin
         pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'bottom', 'monospace 10',
                             '0', '16777215', '0', '0', '--workspace-colors',
                             '0', '16777215', '0', '16777215', '0', '16777215', '0', '16777215', '3093562',
-                            '--height', height.to_s, '--', RbConfig.ruby, '-e', status)
+                            '--height', height.to_s, '--no-tray', '--', RbConfig.ruby, '-e', status)
         sleep 0.3
         connection = X11.XOpenDisplay(":#{Integer(display)}")
         root = X11.XDefaultRootWindow(connection)
@@ -437,7 +439,7 @@ begin
   if multi
     [['right', 1], ['missing', 0], ['*', 3]].each do |name, expected|
       pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
-                          '2236962', '16777215', '2643319', '3355443', '--output', name, '--')
+                          '2236962', '16777215', '2643319', '3355443', '--no-tray', '--output', name, '--')
       sleep 0.2
       connection = X11.XOpenDisplay(":#{Integer(display)}")
       root = X11.XDefaultRootWindow(connection)
@@ -468,7 +470,7 @@ begin
     signals_reader, signals_writer = IO.pipe
     code = 'trap("USR1") { STDERR.puts("stop") }; trap("USR2") { STDERR.puts("continue") }; STDERR.sync = true; STDERR.puts(Process.pid); sleep 0.5; STDOUT.write(%Q({"version":1,"stop_signal":#{Signal.list["USR1"]},"cont_signal":#{Signal.list["USR2"]}}\n[[]\n)); STDOUT.flush; loop { sleep 1 }'
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
-                        '2236962', '16777215', '2643319', '3355443', '--hidden', '--', RbConfig.ruby, '-e', code, err: signals_writer)
+                        '2236962', '16777215', '2643319', '3355443', '--hidden', '--no-tray', '--', RbConfig.ruby, '-e', code, err: signals_writer)
     signals_writer.close
     status_pid = Integer(Timeout.timeout(10) { signals_reader.gets })
     sleep 0.2
@@ -568,7 +570,7 @@ begin
       header = disabled ? '{"version":1,"stop_signal":0,"cont_signal":0}' : '{"version":1}'
       code = 'STDERR.puts(Process.pid); STDERR.flush; sleep 0.5; STDOUT.puts(ARGV[0]); STDOUT.puts("[[]"); STDOUT.flush; loop { sleep 1 }'
       pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
-                          '2236962', '16777215', '2643319', '3355443', '--hidden', '--', RbConfig.ruby, '-e', code, header, err: status_writer)
+                          '2236962', '16777215', '2643319', '3355443', '--hidden', '--no-tray', '--', RbConfig.ruby, '-e', code, header, err: status_writer)
       status_writer.close
       status_pid = Integer(Timeout.timeout(10) { status_reader.gets })
       connection = X11.XOpenDisplay(":#{Integer(display)}")
@@ -606,7 +608,7 @@ begin
     status_reader, status_writer = IO.pipe
     code = 'STDERR.puts(Process.pid); STDERR.flush; STDOUT.puts(%q({"version":1})); STDOUT.flush; loop { sleep 1 }'
     pid = Process.spawn({ 'DISPLAY' => ":#{Integer(display)}" }, bar, '--mortar-settings', 'top', 'monospace 10',
-                        '2236962', '16777215', '2643319', '3355443', '--hidden', '--', RbConfig.ruby, '-e', code, err: status_writer)
+                        '2236962', '16777215', '2643319', '3355443', '--hidden', '--no-tray', '--', RbConfig.ruby, '-e', code, err: status_writer)
     status_writer.close
     status_pid = Integer(Timeout.timeout(10) { status_reader.gets })
     state = -> { IO.popen(['ps', '-o', 'stat=', '-p', status_pid.to_s], &:read).strip }

@@ -61,6 +61,7 @@ public:
         std::uint16_t status_edge_padding = 6;
         bool bottom = true;
         bool hidden = false;
+        bool tray_enabled = true;
         bool workspace_buttons = true;
         bool wrap_scroll = false;
         std::string font = "monospace 10";

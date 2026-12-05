@@ -1,6 +1,9 @@
 #include <tuple>
 #include "status.hpp"
+#include "systray.hpp"
 #include "../mortar/randr.hpp"
+
+using mortarbar::Systray;
 
 #include <xcb/randr.h>
 #ifdef __clang__
@@ -76,6 +79,7 @@ int main(int argc, char **argv) {
     int status_edge_padding = 6;
     bool bottom = true;
     bool hidden = false;
+    bool tray_enabled = true;
     bool workspace_buttons = true;
     bool wrap_scroll = false;
     std::string font_name = "monospace 10";
@@ -126,6 +130,7 @@ int main(int argc, char **argv) {
             }
         }
         if (index < argc && std::string_view(argv[index]) == "--hidden") { hidden = true; ++index; }
+        if (index < argc && std::string_view(argv[index]) == "--no-tray") { tray_enabled = false; ++index; }
         if (index < argc && std::string_view(argv[index]) == "--no-workspace-buttons") { workspace_buttons = false; ++index; }
         if (index < argc && std::string_view(argv[index]) == "--wrap-scroll") { wrap_scroll = true; ++index; }
         while (index < argc && std::string_view(argv[index]) == "--output") {
@@ -245,7 +250,11 @@ int main(int argc, char **argv) {
     };
     std::vector<Bar> bars;
     std::vector<mortar::Rect> bar_bounds;
+    Systray systray;
+    if (tray_enabled && !systray.init(c, screen, screen_number))
+        std::cerr << "mortarbar: system tray unavailable (another tray is running?)\n";
     auto clear_bars = [&] {
+        systray.attach(c, XCB_WINDOW_NONE);
         for (auto& bar : bars) {
             g_object_unref(bar.layout);
             cairo_destroy(bar.cr);
@@ -310,6 +319,7 @@ int main(int argc, char **argv) {
             bars.push_back({window, bounds.width, bounds, 0, {}, surface, cr, layout, {}, {}});
             xcb_map_window(c, window);
         }
+        if (!bars.empty()) systray.attach(c, bars.front().window);
         xcb_flush(c);
         return true;
     };
@@ -546,7 +556,12 @@ int main(int argc, char **argv) {
             return total;
         };
         bool use_short = total_width(false) > std::max(0, static_cast<int>(bar.width) - 8 - status_edge_padding - workspace_width);
-        int status_left = std::max(8, static_cast<int>(bar.width) - status_edge_padding - total_width(use_short));
+        constexpr int tray_gap = 4;
+        const int tray_size = std::clamp(static_cast<int>(height) - 2, 1, 64);
+        int tray_width = 0;
+        if (systray.parent() == bar.window) tray_width = std::min(systray.width(tray_size, tray_gap), std::max(0, static_cast<int>(bar.width) - status_edge_padding));
+        const int tray_reserved = tray_width > 0 ? tray_width + tray_gap + status_edge_padding : 0;
+        int status_left = std::max(8, static_cast<int>(bar.width) - status_edge_padding - total_width(use_short) - tray_reserved);
         int workspace_right = 0;
         cairo_save(cr);
         cairo_rectangle(cr, 0, 0, status_left, height);
@@ -594,7 +609,7 @@ int main(int argc, char **argv) {
         }
         cairo_restore(cr);
         status_bounds.assign(blocks.size(), {0, 0});
-        int right = static_cast<int>(bar.width) - status_edge_padding;
+        int right = static_cast<int>(bar.width) - status_edge_padding - tray_reserved;
         for (std::size_t i = blocks.size(); i > 0; --i) {
             const auto& block = blocks[i - 1];
             const auto& text = use_short && block.short_text && !block.short_text->empty() ? *block.short_text : block.full_text;
@@ -650,6 +665,8 @@ int main(int argc, char **argv) {
         cairo_pop_group_to_source(cr);
         cairo_paint(cr);
         cairo_surface_flush(surface);
+        if (systray.parent() == bar.window)
+            systray.place(c, static_cast<int>(bar.width) - status_edge_padding - tray_width, (static_cast<int>(height) - tray_size) / 2, tray_size, tray_gap);
         xcb_flush(c);
     };
     auto draw_all = [&] { for (auto& bar : bars) draw(bar); };
@@ -705,6 +722,7 @@ int main(int argc, char **argv) {
                 } else if ((changed->window == screen->root && (changed->atom == names || changed->atom == current || changed->atom == output_workspaces)) ||
                            (changed->atom == desktop && std::find(watched_clients.begin(), watched_clients.end(), changed->window) != watched_clients.end())) dirty = true;
             }
+            if (systray.handle_event(c, event)) dirty = true;
             if (event_type == XCB_BUTTON_PRESS) {
                 if (dirty) { draw_all(); dirty = false; }
                 auto* button = reinterpret_cast<xcb_button_press_event_t*>(event);
@@ -839,6 +857,7 @@ int main(int argc, char **argv) {
         while (waitpid(watchdog, nullptr, 0) < 0 && errno == EINTR) {}
     }
     if (child > 0) while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
+    systray.shutdown(c);
     clear_bars();
     pango_cairo_font_map_set_default(nullptr);
     FcFini();
