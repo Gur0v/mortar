@@ -560,6 +560,13 @@ struct ConfigRuntime {
         return SCM_UNSPECIFIED;
     }
 
+    static SCM bar_tray_enabled(SCM value) {
+        if (!active || !active->path) scm_misc_error("bar-tray-enabled", "only allowed while loading", SCM_EOL);
+        if (!scm_is_bool(value)) scm_wrong_type_arg_msg("bar-tray-enabled", 1, value, "boolean");
+        active->bar.tray_enabled = scm_is_true(value);
+        return SCM_UNSPECIFIED;
+    }
+
     static SCM bar_workspace_buttons(SCM value) {
         if (!active || !active->path) scm_misc_error("bar-workspace-buttons", "only allowed while loading", SCM_EOL);
         if (!scm_is_bool(value)) scm_wrong_type_arg_msg("bar-workspace-buttons", 1, value, "boolean");
@@ -681,6 +688,7 @@ struct ConfigRuntime {
         scm_c_define_gsubr("bar-status-padding", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_status_padding));
         scm_c_define_gsubr("bar-status-edge-padding", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_status_edge_padding));
         scm_c_define_gsubr("bar-mode", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_mode));
+        scm_c_define_gsubr("bar-tray-enabled", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_tray_enabled));
         scm_c_define_gsubr("bar-workspace-buttons", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_workspace_buttons));
         scm_c_define_gsubr("bar-wrap-scroll", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_wrap_scroll));
         scm_c_define_gsubr("bar-position", 1, 0, 0, reinterpret_cast<scm_t_subr>(bar_position));

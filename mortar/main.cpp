@@ -1931,6 +1931,7 @@ int main(int argc, char **argv) {
                 if (settings.height) options.insert(options.end(), {"--height", std::to_string(settings.height)});
                 options.insert(options.end(), {"--status-padding", std::to_string(settings.status_padding), "--status-edge-padding", std::to_string(settings.status_edge_padding)});
                 if (settings.hidden) options.emplace_back("--hidden");
+                if (!settings.tray_enabled) options.emplace_back("--no-tray");
                 if (!settings.workspace_buttons) options.emplace_back("--no-workspace-buttons");
                 if (settings.wrap_scroll) options.emplace_back("--wrap-scroll");
                 for (const auto &output : settings.outputs) {

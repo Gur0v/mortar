@@ -114,8 +114,13 @@ int main() {
     check(config.bar().bottom && config.bar().font == "monospace 10" &&
           config.bar().background == 0x000000 && config.bar().foreground == 0xffffff &&
           config.bar().focused == 0x285577 && config.bar().unfocused == 0x333333);
-    check(config.bar().workspace_buttons && !config.bar().wrap_scroll && !config.bar().workspace_colors);
+    check(config.bar().tray_enabled && config.bar().workspace_buttons && !config.bar().wrap_scroll && !config.bar().workspace_colors);
     check(config.bar().height == 0 && config.bar().status_padding == 1 && config.bar().status_edge_padding == 6);
+    write("(bar-tray-enabled #f)");
+    check(config.stage(path) && !config.staged_bar().tray_enabled && config.bar().tray_enabled);
+    config.discard();
+    check(config.bar().tray_enabled);
+    check(config.load(path) && !config.bar().tray_enabled);
     write("(bar-height 40) (bar-status-padding 4) (bar-status-edge-padding 12) (bar-workspace-buttons #f) (bar-wrap-scroll #t) (bar-mode 'hide) (bar-position 'top) (bar-font \"sans 12\") (bar-colors 1 2 3 4) (bar-output \"left\") (bar-output \"right\")");
     check(config.stage(path) && config.staged_bar().hidden && !config.bar().hidden && !config.staged_bar().bottom && config.staged_bar().font == "sans 12" &&
           config.staged_bar().background == 1 && config.staged_bar().foreground == 2 &&
@@ -134,7 +139,7 @@ int main() {
     check(config.load(path) && !config.bar().bottom && config.bar().font == "sans 12");
     check(config.bar().outputs == std::vector<std::string>({"left", "right"}));
     check(!config.bar().workspace_buttons && config.bar().wrap_scroll);
-    for (const char *invalid : {"(bar-height 0)", "(bar-height 65536)", "(bar-status-padding -1)", "(bar-status-padding 32768)", "(bar-status-edge-padding 65536)", "(bar-workspace-buttons 1)", "(bar-wrap-scroll 'yes)", "(bar-mode 'show)", "(bar-output \"\")", "(bar-output 1)", "(bar-output (string #\\nul))", "(bar-position 'left)", "(bar-font \"\")", "(bar-font 1)",
+    for (const char *invalid : {"(bar-height 0)", "(bar-height 65536)", "(bar-status-padding -1)", "(bar-status-padding 32768)", "(bar-status-edge-padding 65536)", "(bar-tray-enabled 1)", "(bar-tray-enabled 'yes)", "(bar-workspace-buttons 1)", "(bar-wrap-scroll 'yes)", "(bar-mode 'show)", "(bar-output \"\")", "(bar-output 1)", "(bar-output (string #\\nul))", "(bar-position 'left)", "(bar-font \"\")", "(bar-font 1)",
                                 "(bar-font (string #\\nul))", "(bar-colors 0 0 0 #x1000000)",
                                 "(bar-colors 0 -1 0 0)", "(bar-workspace-colors 0 0 0 0 0 0 0 0 -1)", "(bar-workspace-colors 0 0 0 0 0 0 0 0 #x1000000)", "(bar-workspace-colors 0 0 0 0 0 0 0 #x1000000)",
                                 "(bar-workspace-colors 0 0 0 0 0 0 -1 0)", "(bar-position 'top) (error \"bad\")"}) {
@@ -144,6 +149,7 @@ int main() {
     check(!config.evaluate("(bar-height 30)").success);
     check(!config.evaluate("(bar-position 'top)").success);
     check(!config.evaluate("(bar-wrap-scroll #f)").success);
+    check(!config.evaluate("(bar-tray-enabled #f)").success);
     write("#t");
     check(config.load(path) && config.bar().bottom && config.bar().font == "monospace 10");
     write("(window-rule \"Editor\" 2 (quote floating))");

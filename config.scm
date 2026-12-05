@@ -116,6 +116,7 @@
 ;; (bar-mode 'dock)                ; or 'hide
 ;; (bar-font "monospace 10")
 ;; (bar-workspace-buttons #t)
+;; (bar-tray-enabled #t)          ; show system tray icons on the right
 ;; (bar-wrap-scroll #f)
 ;; (bar-status-padding 1)
 ;; (bar-status-edge-padding 6)
