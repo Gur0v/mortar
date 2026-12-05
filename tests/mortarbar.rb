@@ -551,7 +551,14 @@ begin
     end
     before = count_pipes.call if count_pipes
     Process.kill('USR1', status_pid)
-    abort 'status did not close stdout' unless Timeout.timeout(10) { ready_reader.read(6) } == 'closed'
+    # The bar shares this stderr pipe, so skip any unrelated diagnostics ahead of "closed".
+    received = +''
+    begin
+      Timeout.timeout(10) { received << ready_reader.readpartial(256) until received.include?('closed') }
+    rescue Timeout::Error, EOFError
+      nil
+    end
+    abort "status did not close stdout (stderr: #{received.inspect})" unless received.include?('closed')
     if pipe
       Timeout.timeout(10) do
         sleep 0.02 while Dir.children("/proc/#{pid}/fd").any? { |fd| (File.readlink("/proc/#{pid}/fd/#{fd}") rescue '') == pipe }
